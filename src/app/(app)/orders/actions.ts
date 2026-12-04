@@ -2,14 +2,14 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db, schema } from "@/db";
+import { db, schema, type Tx } from "@/db";
 import { clientIp, requirePerm, requireUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
 import { diff, logActivity, notify } from "@/lib/audit";
 import { fdate, fnum, fstr, safe, UserError } from "@/lib/forms";
 import { ensureProduct, findProductExact, linkProductSupplier, similarProducts } from "@/lib/services/refs";
 import { isSimilar, normKey } from "@/lib/normalize";
-import { assertOrderAccess, checkOverDelivery, itemProgress, recalcOrderStatus } from "@/lib/services/orders";
+import { assertOrderAccess, checkOverDelivery, ITEM_STATS, itemProgress, recalcOrderStatus } from "@/lib/services/orders";
 import { deliveryHeadline, paymentHeadline } from "@/lib/history";
 import { ORDER_PAY_LABEL, ORDER_STATUS_LABEL, orderNo, today } from "@/lib/format";
 import type { ActionResult } from "@/components/client";
@@ -339,7 +339,9 @@ export async function registerDeliveryAction(_: ActionResult, fd: FormData): Pro
       if (!it) throw new UserError("Позиция не принадлежит заказу");
       lines.push({ itemId, productId: it.productId, qty: q, price: p ?? it.price });
     });
-    if (!lines.length) throw new UserError("Укажите количество хотя бы по одной позиции");
+    // «остаток не ждём»: позиции, которые после этой поставки закрываются с недопоставкой
+    const closeIds = fd.getAll("di_close").map(String).filter((id) => progress.some((x) => x.id === id));
+    if (!lines.length && !closeIds.length) throw new UserError("Укажите количество хотя бы по одной позиции или отметьте «остаток не ждём»");
 
     // превышение заказанного количества — только с подтверждением руководителя
     const names = new Map((await db.select({ id: schema.purchaseOrderItems.id, name: schema.products.name, unit: schema.products.unit }).from(schema.purchaseOrderItems).innerJoin(schema.products, eq(schema.products.id, schema.purchaseOrderItems.productId)).where(eq(schema.purchaseOrderItems.orderId, orderId))).map((r) => [r.id, r]));
@@ -359,10 +361,21 @@ export async function registerDeliveryAction(_: ActionResult, fd: FormData): Pro
       approvedOver = true;
     }
 
+    if (!lines.length) {
+      // ничего не пришло — только закрываем остаток по отмеченным позициям
+      await db.transaction(async (tx) => {
+        await closeShortage(tx, orderId, closeIds, new Map(), `при приёмке ${dmy(date)}`, u.id);
+        await recalcOrderStatus(tx, orderId);
+      });
+      revalidatePath(`/orders/${orderId}`);
+      return { ok: "Недопоставка закрыта — остаток больше не ожидается" };
+    }
     await db.transaction(async (tx) => {
       const [d] = await tx.insert(schema.deliveries).values({ orderId, supplierId: o.supplierId, date, waybillNumber: fstr(fd.get("waybillNumber")), comment: fstr(fd.get("comment")), createdById: u.id }).returning();
       for (const l of lines) await tx.insert(schema.deliveryItems).values({ deliveryId: d.id, orderItemId: l.itemId, productId: l.productId, qty: String(l.qty), price: l.price === null ? null : String(l.price) });
       if (approvedOver) await tx.update(schema.purchaseOrderItems).set({ overDeliveryApproved: true }).where(inArray(schema.purchaseOrderItems.id, over.map((x) => x.itemId)));
+      // строки этой поставки уже записаны в этой транзакции — остаток считается с их учётом
+      if (closeIds.length) await closeShortage(tx, orderId, closeIds, new Map(), `при приёмке ${dmy(date)}`, u.id);
       const [was, now] = await recalcOrderStatus(tx, orderId);
       const total = lines.reduce((s, l) => s + l.qty, 0);
       const head = deliveryHeadline(date, lines.map((l) => ({ name: names.get(l.itemId)?.name ?? "товар", unit: names.get(l.itemId)?.unit || "шт", qty: l.qty, price: l.price })));
@@ -379,6 +392,50 @@ export async function registerDeliveryAction(_: ActionResult, fd: FormData): Pro
     });
     revalidatePath(`/orders/${orderId}`);
     return { ok: "Поставка зарегистрирована" };
+  });
+}
+
+const dmy = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+
+/**
+ * Закрыть недопоставку: позиция больше не ждёт остаток (is_closed), в причине — сколько не довезли.
+ * added — сколько принято по позиции прямо сейчас (если закрываем при приёмке). Возвращает закрытые позиции.
+ */
+async function closeShortage(tx: Tx, orderId: string, itemIds: string[] | null, added: Map<string, number>, when: string, userId: string, reason?: string | null) {
+  const res = await tx.execute(sql`WITH ${ITEM_STATS}
+    SELECT poi.id, poi.qty, s.delivered, pr.name, pr.unit FROM purchase_order_items poi JOIN item_stats s ON s.id = poi.id JOIN products pr ON pr.id = poi.product_id
+    WHERE poi.order_id = ${orderId} AND NOT poi.is_closed`);
+  const closed: string[] = [];
+  for (const r of res.rows as { id: string; qty: string; delivered: string; name: string; unit: string }[]) {
+    if (itemIds && !itemIds.includes(r.id)) continue;
+    const rest = Number(r.qty) - Number(r.delivered) - (added.get(r.id) ?? 0);
+    if (rest <= 0) continue;
+    const note = `Недопоставка ${rest.toLocaleString("ru-RU")} ${r.unit || "шт"}. закрыта ${when}${reason ? `: ${reason}` : ""}`;
+    await tx.update(schema.purchaseOrderItems).set({ isClosed: true, closedNote: note }).where(eq(schema.purchaseOrderItems.id, r.id));
+    closed.push(`${r.name} — ${rest.toLocaleString("ru-RU")} ${r.unit || "шт"}.`);
+  }
+  if (closed.length) await logActivity(tx, { userId, action: "update", entityType: "order", entityId: orderId, summary: `Закрыта недопоставка (остаток не ждём): ${closed.join("; ")}`, changes: { "Не ждём": [null, closed.join("; ")], ...(reason ? { Причина: [null, reason] } : {}) } });
+  return closed;
+}
+
+/** «Закрыть недопоставку» по всему заказу: все позиции с остатком больше не ждут его; статус пересчитывается */
+export async function closeShortageAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await requireUser();
+    const orderId = String(fd.get("orderId"));
+    const o = await assertOrderAccess(u, orderId, true);
+    if (o.status === "CANCELLED") throw new UserError("Заказ отменён");
+    const reason = fstr(fd.get("reason"));
+    const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM deliveries WHERE order_id = ${orderId} AND deleted_at IS NULL`)).rows as { n: number }[];
+    if (!n) throw new UserError("По заказу ещё ничего не поставлено. Если товар не придёт совсем — отмените заказ.");
+    const closed = await db.transaction(async (tx) => {
+      const c = await closeShortage(tx, orderId, null, new Map(), today().split("-").reverse().join("."), u.id, reason);
+      await recalcOrderStatus(tx, orderId);
+      return c;
+    });
+    if (!closed.length) throw new UserError("Нечего закрывать — остатка к поставке нет");
+    revalidatePath(`/orders/${orderId}`);
+    return { ok: `Закрыто: ${closed.join("; ")}. Остаток больше не ожидается.` };
   });
 }
 

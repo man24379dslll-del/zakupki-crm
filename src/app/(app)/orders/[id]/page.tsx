@@ -15,6 +15,7 @@ import { CommentsBlock, DocumentsBlock, HistoryBlock } from "@/components/blocks
 import {
   addItemAction,
   deleteDeliveryAction,
+  closeShortageAction,
   deleteItemAction,
   deleteOrderAction,
   deletePaymentAction,
@@ -97,6 +98,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const overdue = ["SENT", "CONFIRMED", "AWAITING", "PARTIAL"].includes(o.status) && items.some((i) => !i.is_closed && Number(i.qty) > Number(i.delivered) && i.due_date && i.due_date < today());
   const nullPrice = items.some((i) => i.price === null);
   const openItems = items.filter((i) => !i.is_closed && Number(i.qty) > Number(i.delivered));
+  // сколько не довезли по закрытым позициям (недопоставка, которую решили не ждать)
+  const shortClosed = items.reduce((sum, i) => sum + (i.is_closed ? Math.max(Number(i.qty) - Number(i.delivered), 0) : 0), 0);
 
   // задачи «Закупка», которые подтверждены этим заказом
   const byTasks = (await db.execute(sql`SELECT t.id, t.title, t.status FROM task_orders x JOIN tasks t ON t.id = x.task_id WHERE x.order_id = ${o.id} AND t.deleted_at IS NULL`)).rows as { id: string; title: string; status: string }[];
@@ -108,6 +111,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <span className="flex flex-wrap items-center gap-2">
             Заказ {orderNo(o.number)} <Badge tone={ORDER_STATUS_TONE[o.status]}>{ORDER_STATUS_LABEL[o.status]}</Badge>
             {overdue && <Badge tone="red">поставка просрочена</Badge>}
+            {shortClosed > 0 && <Badge tone="amber">закрыт с недопоставкой {fmtQty(shortClosed)} шт.</Badge>}
           </span>
         }
         subtitle={
@@ -333,6 +337,27 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             )}
           </Card>
 
+          {canEdit && o.status !== "CANCELLED" && openItems.length > 0 && delivered > 0 && (
+            <details className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-sm">
+              <summary className="cursor-pointer font-medium text-amber-900">
+                Закрыть недопоставку — больше не ждать остаток ({openItems.length} поз., {fmtQty(remaining)} шт.)
+              </summary>
+              <ActionForm action={closeShortageAction} className="mt-3 flex flex-wrap items-end gap-2">
+                <input type="hidden" name="orderId" value={o.id} />
+                <ul className="w-full list-disc pl-5 text-xs text-amber-900">
+                  {openItems.map((i) => (
+                    <li key={i.id}>{i.product}: не довезли {fmtQty(Number(i.qty) - Number(i.delivered))} {i.unit}.</li>
+                  ))}
+                </ul>
+                <Field label="Причина (необязательно)" className="min-w-72 flex-1">
+                  <Input name="reason" placeholder="например: поставщик снял позицию с производства" />
+                </Field>
+                <SubmitButton size="sm">Закрыть недопоставку</SubmitButton>
+              </ActionForm>
+              <p className="mt-2 text-xs text-amber-800">Поставленное и оплаты не меняются. Остаток перестанет ожидаться; если других остатков нет, заказ получит статус «Поставлен полностью» с пометкой «закрыт с недопоставкой». Вернуть: «Редактировать» → снять «закрыта» у позиции.</p>
+            </details>
+          )}
+
           {canEdit && o.status !== "CANCELLED" && openItems.length > 0 && (
             <div id="deliver" className="scroll-mt-20">
             <Card title="Зарегистрировать поставку">
@@ -355,16 +380,20 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                     return (
                       <div key={i.id} className="grid grid-cols-2 items-center gap-2 sm:grid-cols-12">
                         <input type="hidden" name="di_item" value={i.id} />
-                        <div className="col-span-2 text-sm sm:col-span-6">
+                        <div className="col-span-2 text-sm sm:col-span-5">
                           {i.product}
                           <span className="ml-1 text-xs text-slate-500">ожидается {fmtQty(rest)}</span>
                         </div>
-                        <input name="di_qty" inputMode="decimal" placeholder={`кол-во (до ${fmtQty(rest)})`} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-3" />
-                        <input name="di_price" inputMode="decimal" defaultValue={i.price === null ? "" : String(Number(i.price))} placeholder="факт. цена" title="Фактическая цена за единицу" className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-3" />
+                        <input name="di_qty" inputMode="decimal" placeholder={`кол-во (до ${fmtQty(rest)})`} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-2" />
+                        <input name="di_price" inputMode="decimal" defaultValue={i.price === null ? "" : String(Number(i.price))} placeholder="факт. цена" title="Фактическая цена за единицу" className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm sm:col-span-2" />
+                        <label className="col-span-2 flex items-center gap-1.5 text-xs text-slate-600 sm:col-span-3" title="Поставщик больше не довезёт: остаток по позиции закроется и перестанет ожидаться">
+                          <input type="checkbox" name="di_close" value={i.id} /> остаток не ждём
+                        </label>
                       </div>
                     );
                   })}
                 </div>
+                <p className="mt-2 text-xs text-slate-500">«Остаток не ждём» — если поставщик довёз не всё и больше не привезёт: недопоставка по позиции закроется, заказ перестанет считаться просроченным. Можно отметить и без количества.</p>
                 <div className="mt-3">
                   <SubmitButton>Зарегистрировать поставку</SubmitButton>
                 </div>
