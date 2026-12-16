@@ -3,7 +3,14 @@
 @tailwind utilities;
 
 :root { color-scheme: light; }
-html, body { background: #f6f7f9; color: #0f172a; }
+html { background: #f6f7f9; color: #0f172a; }
 body { -webkit-font-smoothing: antialiased; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 tr:hover > td { background: #fafbfc; }
+
+/* новогоднее оформление (src/components/new-year.tsx) */
+.ny-flake { position: absolute; top: -20px; background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237fa3e6' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'><g transform='rotate(0 12 12)'><path d='M12 12V1.5M9.2 3.6 12 6.4 14.8 3.6'/></g><g transform='rotate(60 12 12)'><path d='M12 12V1.5M9.2 3.6 12 6.4 14.8 3.6'/></g><g transform='rotate(120 12 12)'><path d='M12 12V1.5M9.2 3.6 12 6.4 14.8 3.6'/></g><g transform='rotate(180 12 12)'><path d='M12 12V1.5M9.2 3.6 12 6.4 14.8 3.6'/></g><g transform='rotate(240 12 12)'><path d='M12 12V1.5M9.2 3.6 12 6.4 14.8 3.6'/></g><g transform='rotate(300 12 12)'><path d='M12 12V1.5M9.2 3.6 12 6.4 14.8 3.6'/></g></svg>") center / contain no-repeat; animation: ny-fall linear infinite; }
+@keyframes ny-fall { to { transform: translate3d(var(--ny-drift), calc(100vh + 40px), 0) rotate(200deg); } }
+.ny-bulb { animation: ny-twinkle 2.8s ease-in-out infinite; }
+@keyframes ny-twinkle { 50% { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { .ny-snow { display: none; } .ny-bulb { animation: none; } }

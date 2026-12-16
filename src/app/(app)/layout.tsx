@@ -12,6 +12,8 @@ import { ensureContractReminders } from "@/lib/services/contracts";
 import { orderScope, ORDER_STATS, OVERDUE_SQL } from "@/lib/services/orders";
 import { ROLE_LABEL, today } from "@/lib/format";
 import { btnClass } from "@/components/ui";
+import { Garland, SantaHat, Snow, SnowToggle } from "@/components/new-year";
+import { isNewYear } from "@/lib/season";
 
 async function counters(u: SessionUser) {
   const d = today();
@@ -44,10 +46,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (can(u, PERMS.settingsEdit) || can(u, PERMS.importRun) || can(u, PERMS.auditView)) items.push({ href: "/settings", label: "Настройки", icon: "settings" });
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 
+  const ny = isNewYear(today());
   const sidebar = (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 px-4 py-4">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white">З</div>
+        <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 text-sm font-bold text-white">
+          З{ny && <SantaHat className="-right-2.5 -top-3.5 w-8 rotate-12" />}
+        </div>
         <div className="text-sm font-semibold">CRM закупок</div>
       </div>
       <NavLinks items={items} />
@@ -59,6 +64,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <form action={logoutAction}>
           <button className="mt-1 w-full rounded-lg px-2 py-1.5 text-left text-sm text-slate-500 hover:bg-slate-50 hover:text-slate-800">Выйти</button>
         </form>
+        {ny && <SnowToggle />}
       </div>
     </div>
   );
@@ -66,6 +72,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const canEdit = can(u, PERMS.ordersEdit);
   return (
     <div className="lg:pl-60 print:pl-0">
+      {ny && <Snow />}
       <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-slate-200 bg-white lg:block print:hidden">{sidebar}</aside>
       <header className="sticky top-0 z-30 flex items-center print:hidden gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
         <MobileNavToggle>{sidebar}</MobileNavToggle>
@@ -96,6 +103,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {c.notif > 0 && <span className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-semibold leading-4 text-white">{c.notif}</span>}
         </Link>
       </header>
+      {ny && <Garland />}
       <main className="mx-auto max-w-[1400px] px-3 py-5 sm:px-6 print:max-w-none print:p-0">{children}</main>
     </div>
   );

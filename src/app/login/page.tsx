@@ -3,16 +3,23 @@ import { getCurrentUser } from "@/lib/auth";
 import { loginAction } from "@/app/actions/common";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { Field, Input } from "@/components/ui";
+import { SantaHat, Snow } from "@/components/new-year";
+import { isNewYear } from "@/lib/season";
+import { today } from "@/lib/format";
 
 export const metadata = { title: "Вход" };
 
 export default async function LoginPage() {
   if (await getCurrentUser()) redirect("/");
+  const ny = isNewYear(today());
   return (
     <div className="flex min-h-screen items-center justify-center px-4">
+      {ny && <Snow />}
       <div className="w-full max-w-sm">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-brand-600 text-lg font-bold text-white">З</div>
+          <div className="relative mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-brand-600 text-lg font-bold text-white">
+            З{ny && <SantaHat className="-right-3.5 -top-5 w-11 rotate-12" />}
+          </div>
           <h1 className="text-xl font-semibold">CRM закупок</h1>
           <p className="mt-1 text-sm text-slate-500">Войдите, чтобы продолжить</p>
         </div>

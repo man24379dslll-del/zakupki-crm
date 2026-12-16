@@ -8,6 +8,8 @@ import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, orderNo, today } from 
 import { Badge, Card, Empty, LinkButton, Progress, Stat } from "@/components/ui";
 import { ChangesView } from "@/components/blocks";
 import { LogEntry } from "@/components/log-entry";
+import { NewYearBanner } from "@/components/new-year";
+import { isNewYear, newYearGreeting } from "@/lib/season";
 import { loadLogDetails } from "@/lib/services/log-details";
 import { TaskList, TASK_FROM, TASK_SELECT, type TaskRow } from "./tasks/task-list";
 import { sqlList, TASK_ACTIVE } from "@/lib/task-flow";
@@ -86,6 +88,8 @@ export default async function Home() {
         </div>
         {all && <LinkButton href="/analytics">Аналитика отдела →</LinkButton>}
       </div>
+
+      {isNewYear(d) && <NewYearBanner {...newYearGreeting(d)} />}
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Просроченные поставки" value={k.overdue} href="/deliveries?tab=expected&when=overdue" tone={k.overdue > 0 ? "red" : undefined} sub="план. дата прошла, товар не пришёл" />
