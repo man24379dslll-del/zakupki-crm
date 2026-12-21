@@ -452,11 +452,18 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                         <Td>{d.waybillNumber ?? "—"}</Td>
                         <Td className="whitespace-nowrap text-xs text-slate-500">{who ?? "импорт"}</Td>
                         <Td>
-                          {canEdit && (can(u, PERMS.deleteRecords) || d.createdById === u.id) && (
-                            <ConfirmButton action={deleteDeliveryAction} question="Отменить поставку?" hidden={{ id: d.id }}>
-                              ✕
-                            </ConfirmButton>
-                          )}
+                          <div className="flex items-start justify-end gap-1.5">
+                            {canEdit && can(u, PERMS.deliveriesEdit) && o.status !== "CANCELLED" && (
+                              <Link href={`/orders/${o.id}/delivery/${d.id}`} className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                                Исправить
+                              </Link>
+                            )}
+                            {canEdit && (can(u, PERMS.deleteRecords) || d.createdById === u.id) && (
+                              <ConfirmButton action={deleteDeliveryAction} question="Отменить поставку?" hidden={{ id: d.id }}>
+                                ✕
+                              </ConfirmButton>
+                            )}
+                          </div>
                         </Td>
                       </tr>
                     );

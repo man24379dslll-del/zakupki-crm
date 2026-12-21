@@ -47,6 +47,8 @@ export function orderSort(sp: SP): SQL {
       return sql`o.number ${dir}`;
     case "supplier":
       return sql`s.name ${dir}, o.number DESC`;
+    case "legal":
+      return sql`COALESCE(le.short_name, le.name) ${dir} NULLS LAST, o.number DESC`;
     case "amount":
       return sql`COALESCE(os.amount,0) ${dir}`;
     case "debt":

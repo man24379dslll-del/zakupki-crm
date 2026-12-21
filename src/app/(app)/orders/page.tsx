@@ -64,12 +64,14 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         {rows.length === 0 ? (
           <Empty>Заказов не найдено</Empty>
         ) : (
-          <Table>
+          // столбцов много: на ноутбуке поля уже, а заголовки и длинный статус переносятся на вторую строку — «Статус» не уходит за край
+          <Table className="[&_td:last-child_span]:whitespace-normal [&_td]:px-2 [&_th]:whitespace-normal [&_th]:px-2 [&_th]:align-bottom">
             <thead>
               <tr>
                 <SortTh label="№" field="number" base={base} sp={sp} />
                 <SortTh label="Дата" field="date" base={base} sp={sp} def />
                 <SortTh label="Поставщик" field="supplier" base={base} sp={sp} />
+                <SortTh label="Юрлицо" field="legal" base={base} sp={sp} />
                 <Th>Счёт</Th>
                 <Th>Товары</Th>
                 {all && <Th>Закупщик</Th>}
@@ -92,16 +94,17 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       </Link>
                     </Td>
                     <Td className="whitespace-nowrap">{fmtDate(r.order_date)}</Td>
-                    <Td className="max-w-48 truncate">{r.supplier_name}</Td>
+                    <Td className="max-w-32 truncate 2xl:max-w-40"><span title={r.supplier_name}>{r.supplier_name}</span></Td>
+                    <Td className="max-w-28 truncate 2xl:max-w-32"><span title={r.legal_entity_name ?? undefined}>{r.legal_entity_name ?? <span className="text-slate-400">не указано</span>}</span></Td>
                     <Td>{r.invoice_number ?? "—"}</Td>
-                    <Td className="max-w-64">
+                    <Td className="max-w-28 2xl:max-w-44">
                       <div className="truncate text-xs text-slate-500" title={r.products ?? ""}>
                         {r.products}
                       </div>
                     </Td>
-                    {all && <Td className="whitespace-nowrap text-xs">{r.buyer_name ?? <span className="text-slate-400">не назначен</span>}</Td>}
+                    {all && <Td className="text-xs">{r.buyer_name ?? <span className="text-slate-400">не назначен</span>}</Td>}
                     <Td right>{fmtMoney(r.amount)}</Td>
-                    <Td className="min-w-32">
+                    <Td className="min-w-28">
                       <div className="mb-1 text-xs tabular-nums text-slate-500">
                         {fmtQty(r.delivered)} / {fmtQty(r.qty)}
                       </div>

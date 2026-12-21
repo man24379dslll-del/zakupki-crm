@@ -8,6 +8,7 @@ export const PERMS = {
   ordersCancel: "orders.cancel",
   overDeliveryApprove: "orders.overDeliveryApprove", // подтверждать превышение количества
   ordersTransfer: "orders.transferLegal", // переносить заказы между нашими юрлицами и подтверждать запросы закупщиков
+  deliveriesEdit: "deliveries.edit", // исправлять уже принятые поставки
   suppliersEdit: "suppliers.edit",
   productsEdit: "products.edit",
   productsMerge: "products.merge",
@@ -29,6 +30,7 @@ export const PERM_LABELS: Record<Perm, string> = {
   "orders.cancel": "Отменять заказы",
   "orders.overDeliveryApprove": "Подтверждать поставку сверх заказа",
   "orders.transferLegal": "Подтверждать перенос заказов между юрлицами",
+  "deliveries.edit": "Исправлять принятые поставки",
   "suppliers.edit": "Изменять поставщиков",
   "products.edit": "Изменять товары",
   "products.merge": "Объединять дубли товаров",
@@ -79,7 +81,7 @@ export function permDelta(rolePerms: string[], checked: string[]) {
 
 /** Группы прав для экрана «Пользователи» */
 export const PERM_GROUPS: { title: string; perms: Perm[] }[] = [
-  { title: "Заказы, поставки, оплаты", perms: [PERMS.ordersEdit, PERMS.ordersViewAll, PERMS.ordersCancel, PERMS.overDeliveryApprove, PERMS.ordersTransfer] },
+  { title: "Заказы, поставки, оплаты", perms: [PERMS.ordersEdit, PERMS.ordersViewAll, PERMS.ordersCancel, PERMS.overDeliveryApprove, PERMS.deliveriesEdit, PERMS.ordersTransfer] },
   { title: "Справочники", perms: [PERMS.suppliersEdit, PERMS.productsEdit, PERMS.productsMerge] },
   { title: "Задачи и аналитика", perms: [PERMS.tasksAssign, PERMS.tasksViewAll, PERMS.statsViewAll] },
   { title: "Управление", perms: [PERMS.usersManage, PERMS.auditView, PERMS.importRun, PERMS.deleteRecords, PERMS.settingsEdit] },
