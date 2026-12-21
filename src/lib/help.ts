@@ -2,6 +2,7 @@
  * Инструкция в программе (страница /help). Каждый раздел виден только тем, у кого есть нужное право (need — любое из списка)
  * и подходящая роль (roles). Проверка — на сервере: закрытые разделы не попадают в браузер.
  * Скриншоты — public/help/<img>.webp, снимаются скриптом storage/help-shots.mjs с демо-базы.
+ * Модуль «Остатки» — отдельно: src/lib/help-stock.ts и страница /stock/help.
  * Добавили возможность — допишите раздел здесь и сошлитесь на него из «Что нового».
  */
 import { PERMS, type Perm } from "./permissions";
@@ -361,11 +362,9 @@ export const HELP: HelpSection[] = [
   },
 ];
 
-export const HELP_GROUPS = [...new Set(HELP.map((s) => s.group))];
-
 /** Разделы, доступные сотруднику с этими правами и ролью */
-export function visibleHelp(perms: Set<string>, role: string) {
-  return HELP.filter((s) => (!s.need || s.need.some((p) => perms.has(p))) && (!s.roles || s.roles.includes(role as "ADMIN")));
+export function visibleHelp(perms: Set<string>, role: string, list = HELP) {
+  return list.filter((s) => (!s.need || s.need.some((p) => perms.has(p))) && (!s.roles || s.roles.includes(role as "ADMIN")));
 }
 
 /** Текст раздела для поиска */

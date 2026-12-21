@@ -56,6 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   ];
   // накладные и получатели — с паспортными данными, поэтому не для права «только смотреть»
   if (can(u, PERMS.stockEdit)) stockItems.splice(2, 0, { href: "/stock/invoices", label: "Накладные", icon: "file" }, { href: "/stock/contacts", label: "Кому и от кого", icon: "contact" });
+  stockItems.push({ href: "/stock/help", label: "Инструкция", icon: "book" });
   const rail = modules.length > 1;
 
   const ny = isNewYear(today());

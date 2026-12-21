@@ -22,6 +22,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader
+        help="stock-invoice"
         title={
           <>
             Накладные

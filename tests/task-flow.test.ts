@@ -88,3 +88,17 @@ test("инструкция: разделы по правам", async () => {
   assert.ok(ids("BUYER", [...ROLE_DEFAULTS.BUYER.perms, "stats.viewAll"]).includes("analytics"), "выдали право — появился раздел");
   for (const s of HELP) for (const b of s.body) if (typeof b === "object" && "img" in b) assert.match(b.img, /^[a-z-]+$/);
 });
+
+test("инструкция «Остатков»: отдельно, по правам модуля, снимки на месте", async () => {
+  const { visibleHelp, HELP } = await import("../src/lib/help");
+  const { STOCK_HELP } = await import("../src/lib/help-stock");
+  const { existsSync } = await import("node:fs");
+  const ids = (perms: string[]) => visibleHelp(new Set(perms), "ADMIN", STOCK_HELP).map((s) => s.id);
+  assert.equal(ids(["stock.view", "stock.edit"]).length, STOCK_HELP.length);
+  assert.deepEqual(ids([]), [], "без доступа к модулю — ничего");
+  const view = ids(["stock.view"]);
+  assert.ok(view.includes("stock-requests") && !view.includes("stock-invoice") && !view.includes("stock-contacts"));
+  assert.ok(STOCK_HELP.every((s) => s.id.startsWith("stock") && s.need), "ссылки «Как это работает?» ведут по началу id");
+  assert.ok(!HELP.some((s) => s.id.startsWith("stock")));
+  for (const s of STOCK_HELP) for (const b of s.body) if (typeof b === "object" && "img" in b) assert.ok(existsSync(`public/help/${b.img}.webp`), b.img);
+});

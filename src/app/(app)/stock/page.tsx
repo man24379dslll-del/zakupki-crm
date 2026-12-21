@@ -41,7 +41,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   const tab = qp(sp, "tab") === "products" ? "products" : "warehouses";
   return (
     <>
-      <PageHeader title={title} subtitle={d ? reportInfo(d) : edit ? "Загрузите отчёт — программа разберёт склады, посчитает запас и составит заявки" : "Отчёт ещё не загружен"} />
+      <PageHeader help="stock" title={title} subtitle={d ? reportInfo(d) : edit ? "Загрузите отчёт — программа разберёт склады, посчитает запас и составит заявки" : "Отчёт ещё не загружен"} />
       {edit && <Upload />}
       {d && <Overview d={d} tab={tab} />}
     </>

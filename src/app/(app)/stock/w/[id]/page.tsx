@@ -26,6 +26,7 @@ export default async function StockWarehousePage({ params }: { params: Promise<{
   return (
     <>
       <PageHeader
+        help="stock-view"
         title={w.kind === "HUB" ? `ХАБ ${w.name}` : w.name}
         back={{ href: "/stock", label: "Остатки" }}
         subtitle={`${isRc ? "Центральный склад" : parent ? `Снабжает ХАБ ${parent.name}` : "Снабжается с РЦ"} · ${reportInfo(d)}`}

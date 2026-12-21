@@ -20,6 +20,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: P
   return (
     <>
       <PageHeader
+        help="stock-invoice"
         title="Новая накладная"
         back={to ? { href: `/stock/requests?tab=${from === "hub" ? "hub" : "ship"}`, label: "Заявки" } : { href: "/stock/invoices", label: "Накладные" }}
         subtitle={draft ? `Товары и количество — из заявки для склада «${draft.warehouse}», их можно изменить` : "Номер присвоится автоматически"}

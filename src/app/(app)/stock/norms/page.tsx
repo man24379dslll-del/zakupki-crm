@@ -31,6 +31,7 @@ export default async function StockNormsPage() {
   return (
     <>
       <PageHeader
+        help="stock-norms"
         title={
           <>
             Нормы и склады

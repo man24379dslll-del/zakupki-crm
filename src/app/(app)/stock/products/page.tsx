@@ -22,6 +22,7 @@ export default async function StockProductsPage({ searchParams }: { searchParams
   return (
     <>
       <PageHeader
+        help="stock-products"
         title={
           <>
             Товары и коробки

@@ -31,7 +31,7 @@ export default async function StockProductPage({ params }: { params: Promise<{ i
   const refs = can(u, PERMS.stockEdit) ? await selectOptions() : null;
   return (
     <>
-      <PageHeader title={sp.name} back={{ href: "/stock?tab=products", label: "Остатки по товарам" }} subtitle={reportInfo(d)} />
+      <PageHeader help="stock-view" title={sp.name} back={{ href: "/stock?tab=products", label: "Остатки по товарам" }} subtitle={reportInfo(d)} />
       <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card title="Сводка">
           <DL

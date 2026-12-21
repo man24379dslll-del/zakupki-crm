@@ -46,6 +46,7 @@ export default async function ContactsPage() {
   return (
     <>
       <PageHeader
+        help="stock-contacts"
         title={
           <>
             Кому и от кого

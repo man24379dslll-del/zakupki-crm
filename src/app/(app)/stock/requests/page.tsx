@@ -45,6 +45,7 @@ export default async function StockRequestsPage({ searchParams }: { searchParams
   return (
     <>
       <PageHeader
+        help={tab === "buy" ? "stock-buy" : "stock-requests"}
         title={title}
         subtitle={reportInfo(d)}
         actions={
