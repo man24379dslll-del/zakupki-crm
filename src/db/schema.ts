@@ -223,6 +223,34 @@ export const purchaseOrders = pgTable(
   ],
 );
 
+/** Переносы заказов между нашими юрлицами: запросы закупщиков и выполненные переносы (services/transfer.ts) */
+export const orderTransfers = pgTable(
+  "order_transfers",
+  {
+    id: id(),
+    orderId: uuid("order_id").notNull().references(() => purchaseOrders.id, { onDelete: "cascade" }),
+    /// заказ, созданный на новое юрлицо, если перенесена часть
+    newOrderId: uuid("new_order_id").references(() => purchaseOrders.id, { onDelete: "set null" }),
+    fromLegalId: uuid("from_legal_id").notNull().references(() => legalEntities.id),
+    toLegalId: uuid("to_legal_id").notNull().references(() => legalEntities.id),
+    /// что выбрано в форме (TransferParams)
+    params: jsonb("params").notNull(),
+    reason: text("reason").notNull(),
+    status: text("status").notNull(), // PENDING | DONE | REJECTED | WITHDRAWN
+    requestedById: uuid("requested_by_id").notNull().references(() => users.id),
+    createdAt: created(),
+    decidedById: uuid("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+  },
+  (t) => [
+    index("order_transfers_order_idx").on(t.orderId),
+    index("order_transfers_new_idx").on(t.newOrderId),
+    // по заказу — не больше одного запроса на рассмотрении
+    uniqueIndex("order_transfers_pending_idx").on(t.orderId).where(sql`status = 'PENDING'`),
+  ],
+);
+
 export const purchaseOrderItems = pgTable(
   "purchase_order_items",
   {

@@ -147,12 +147,14 @@ export async function updateOrderHeaderAction(_: ActionResult, fd: FormData): Pr
     const id = String(fd.get("id"));
     const o = await assertOrderAccess(u, id, true);
     const [amt] = await db.select({ a: sql<string>`COALESCE(SUM(${schema.purchaseOrderItems.qty} * COALESCE(${schema.purchaseOrderItems.price}, 0)), 0)` }).from(schema.purchaseOrderItems).where(eq(schema.purchaseOrderItems.orderId, id));
+    const legal = fstr(fd.get("legalEntityId"));
+    if (o.legalEntityId && legal && legal !== o.legalEntityId) throw new UserError("Юрлицо меняется через «Перенести на другое юрлицо» — так оплаты и поставки не потеряются");
     const next = {
       ...readPay(fd, Number(amt.a)),
       orderDate: fdate(fd.get("orderDate")) ?? o.orderDate,
       supplierId: fstr(fd.get("supplierId")) ?? o.supplierId,
       buyerId: can(u, PERMS.ordersViewAll) ? fstr(fd.get("buyerId")) : o.buyerId,
-      legalEntityId: fstr(fd.get("legalEntityId")),
+      legalEntityId: o.legalEntityId ?? legal,
       directionId: fstr(fd.get("directionId")),
       invoiceNumber: fstr(fd.get("invoiceNumber")),
       invoiceDate: fdate(fd.get("invoiceDate")),

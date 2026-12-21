@@ -70,6 +70,10 @@ export default async function Home() {
   const actDetails = await loadLogDetails(act.map((a) => a.id));
   const todayTasks = tk.filter((t) => t.overdue || (t.due_date && t.due_date.slice(0, 10) <= d) || t.due_soon);
   const otherTasks = tk.filter((t) => !todayTasks.includes(t));
+  const transfers = can(u, PERMS.ordersTransfer)
+    ? ((await db.execute(sql`SELECT o.id, o.number, us.name AS who FROM order_transfers t JOIN purchase_orders o ON o.id = t.order_id JOIN users us ON us.id = t.requested_by_id
+        WHERE t.status = 'PENDING' AND o.deleted_at IS NULL AND ${orderScope(u)} ORDER BY t.created_at LIMIT 10`)).rows as { id: string; number: number; who: string }[])
+    : [];
   const hour = Number(new Intl.DateTimeFormat("ru-RU", { hour: "numeric", timeZone: "Europe/Moscow" }).format(new Date()));
   const hello = hour < 12 ? "Доброе утро" : hour < 18 ? "Добрый день" : "Добрый вечер";
   const link = (t: string, id: string) => ({ order: `/orders/${id}`, supplier: `/suppliers/${id}`, task: `/tasks/${id}`, product: `/products/${id}`, user: `/users` })[t];
@@ -91,6 +95,14 @@ export default async function Home() {
 
       {isNewYear(d) && <NewYearBanner {...newYearGreeting(d)} />}
 
+      {transfers.length > 0 && (
+        <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <span className="font-medium">Ждут вашего подтверждения переноса на другое юрлицо:</span>{" "}
+          {transfers.map((t, i) => (
+            <span key={t.id}>{i > 0 && ", "}<Link href={`/orders/${t.id}`} className="font-medium text-brand-700 hover:underline">{orderNo(t.number)}</Link> ({t.who})</span>
+          ))}
+        </div>
+      )}
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Просроченные поставки" value={k.overdue} href="/deliveries?tab=expected&when=overdue" tone={k.overdue > 0 ? "red" : undefined} sub="план. дата прошла, товар не пришёл" />
         <Stat label="Ожидаемые поставки" value={k.expected} href="/deliveries?tab=expected" sub={`на ближайшие 7 дней: ${k.week}`} />

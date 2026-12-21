@@ -26,6 +26,8 @@ import {
   updateOrderHeaderAction,
 } from "../actions";
 
+import { TransferBlock } from "./transfer-block";
+
 export const metadata = { title: "Заказ" };
 
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ edit?: string }> }) {
@@ -156,6 +158,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         }
       />
 
+      <TransferBlock orderId={o.id} u={u} />
       {byTasks.length > 0 && (
         <div className="mb-3 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-sm text-cyan-900">
           Заказ по задаче:{" "}
@@ -192,7 +195,14 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               </Field>
             )}
             <Field label="Наше юрлицо">
-              <Select searchable name="legalEntityId" defaultValue={o.legalEntityId ?? ""} placeholder="—" options={opt(opts.legal)} />
+              {legal ? (
+                // у оформленного заказа юрлицо меняет только перенос: он спрашивает, что делать с оплатами и поставками
+                <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                  {legal.shortName || legal.name} · <Link href={`/orders/${o.id}/transfer`} className="text-brand-700 hover:underline">перенести</Link>
+                </div>
+              ) : (
+                <Select searchable name="legalEntityId" defaultValue="" placeholder="—" options={opt(opts.legal)} />
+              )}
             </Field>
             <Field label="Направление">
               <Select searchable name="directionId" defaultValue={o.directionId ?? ""} placeholder="—" options={opt(opts.directions)} />
@@ -527,7 +537,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         </div>
 
         <div className="space-y-4">
-          <Card title="Сведения">
+          <Card title="Сведения" actions={canEdit && legal && o.status !== "CANCELLED" && <Link href={`/orders/${o.id}/transfer`} className="text-xs font-medium text-brand-700 hover:underline">Перенести на другое юрлицо</Link>}>
             <dl className="space-y-2 text-sm">
               {[
                 ["Закупщик", buyer?.name ?? "не назначен"],

@@ -6,7 +6,7 @@ import { btnClass, cn, type BtnVariant } from "./ui";
 import { Combobox } from "./combobox";
 import { TASK_STEPS, type TaskStep } from "@/lib/task-flow";
 
-export type ActionResult = { error?: string; ok?: string; needConfirm?: string } | undefined | void;
+export type ActionResult = { error?: string; ok?: string; needConfirm?: string; confirmValue?: string } | undefined | void;
 export type FormAction = (prev: ActionResult, fd: FormData) => Promise<ActionResult>;
 
 /** Признак отправки формы (ActionForm отправляет вручную, чтобы React не очищал поля) */
@@ -50,8 +50,8 @@ export function ActionForm({ action, children, className, resetOnOk, confirmFiel
       {s?.error && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">{s.error}</div>}
       {s?.needConfirm && (
         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <div>{s.needConfirm}</div>
-          <button type="submit" name={confirmField} value="1" className={cn(btnClass("primary", "sm"), "mt-2")}>
+          <div className="whitespace-pre-line">{s.needConfirm}</div>
+          <button type="submit" name={confirmField} value={s.confirmValue ?? "1"} className={cn(btnClass("primary", "sm"), "mt-2")}>
             Подтвердить и сохранить
           </button>
         </div>
