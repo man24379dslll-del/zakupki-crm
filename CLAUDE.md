@@ -5,7 +5,7 @@
 ## Стек и инфраструктура
 - Next.js 15 (App Router, серверные действия), React 19, TypeScript, Tailwind 3, Recharts, ExcelJS.
 - Drizzle ORM + `pg`. Prisma не используем: на закрытых серверах не скачиваются его движки.
-- Хостинг: Railway, деплой по `Dockerfile` при пуше в `main`. Порт приложения — 3000 (`PORT=3000`).
+- Хостинг: Railway, деплой по `Dockerfile` при пуше в `main`. Порт приложения — 3000 (`PORT=3000`). Настройки сервиса (Dockerfile, healthcheck, перезапуск) — `.railway/railway.ts`; при пуше он не применяется, только через `railway config plan` → `railway config apply`. Переменные файл не трогает.
 - БД: Supabase Postgres через Session pooler. SSL включается автоматически по URL (`src/db/index.ts`).
 - Файлы: Supabase Storage, приватный бакет `documents` (`src/lib/storage.ts`). Без ключей файлы пишутся в локальную папку.
 - При старте контейнера `npm run start:prod` → `scripts/migrate.ts`: миграции из `drizzle/`, затем роли и admin.

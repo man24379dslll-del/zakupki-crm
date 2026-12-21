@@ -13,7 +13,7 @@
 4. Бакет `documents` создаётся автоматически при первой загрузке файла. Он приватный: файлы отдаются только через приложение после проверки прав.
 
 ### 2. Railway
-1. **New Project → Deploy from GitHub repo** → выберите этот репозиторий. Railway найдёт `Dockerfile` и `railway.json`.
+1. **New Project → Deploy from GitHub repo** → выберите этот репозиторий. Railway найдёт `Dockerfile`. Остальные настройки — `.railway/railway.ts`, применяются командой `railway config apply`.
 2. **Variables** — заполните по образцу `.env.example`: `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_LOGIN`, `ADMIN_PASSWORD`, `COOKIE_SECURE=true`.
 3. **Settings → Networking → Generate Domain** (или подключите свой домен).
 4. При каждом запуске контейнер сам применяет миграции (`drizzle/*.sql`) и создаёт роли и руководителя, если их ещё нет. Railway проверяет готовность по `/api/health`.
