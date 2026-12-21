@@ -33,14 +33,18 @@ export function guessWarehouse(name: string): { kind: WarehouseKind; hub: string
 
 const firstPart = (s: string) => normKey(s.split(",")[0].replace(/є/gi, "э"));
 
-/** Сколько в коробке: сначала полное совпадение названия, затем — по названию до запятой, если оно одно */
-export function guessBox(name: string): number | null {
-  const k = normKey(name);
-  const exact = BOXES.find(([n]) => normKey(n) === k);
-  if (exact) return exact[1];
-  const near = new Set(BOXES.filter(([n]) => firstPart(n) === firstPart(name)).map(([, q]) => q));
-  return near.size === 1 ? [...near][0] : null;
+/** Значение по названию товара: сначала полное совпадение, затем — по названию до запятой. Разные значения у одного названия — не угадываем */
+export function byName<T>(list: readonly (readonly [name: string, value: T])[], name: string): T | null {
+  const only = (l: typeof list) => {
+    const s = new Set(l.map(([, v]) => v));
+    return s.size === 1 ? [...s][0] : null;
+  };
+  const exact = list.filter(([n]) => normKey(n) === normKey(name));
+  return only(exact.length ? exact : list.filter(([n]) => firstPart(n) === firstPart(name)));
 }
+
+/** Сколько в коробке по списку из ТЗ */
+export const guessBox = (name: string) => byName(BOXES, name);
 
 /** В отчёте у газет, каталогов и купонов стоит условный остаток около миллиона — по ним остатки не ведутся */
 export const FAKE_STOCK = 900_000;

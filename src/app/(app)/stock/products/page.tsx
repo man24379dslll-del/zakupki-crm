@@ -47,6 +47,7 @@ export default async function StockProductsPage({ searchParams }: { searchParams
                   <Th>Товар</Th>
                   <Th>В «Закупках»</Th>
                   <Th right>В коробке, шт.</Th>
+                  <Th>Срок годности</Th>
                   <Th right>Заявка, если меньше, нед.</Th>
                   <Th right>Довозить до, нед.</Th>
                   <Th>Учитывать</Th>
@@ -64,6 +65,9 @@ export default async function StockProductsPage({ searchParams }: { searchParams
                     <Td className="text-xs">{p.productId ? <span className="text-emerald-700">связан</span> : <span className="text-slate-400">нет</span>}</Td>
                     <Td right>
                       <input name={`box_${p.id}`} defaultValue={p.boxQty ?? ""} disabled={!edit} inputMode="numeric" aria-label={`В коробке: ${p.name}`} className={cellClass} />
+                    </Td>
+                    <Td>
+                      <input name={`shelf_${p.id}`} defaultValue={p.shelfLife ?? ""} disabled={!edit} maxLength={40} aria-label={`Срок годности: ${p.name}`} className={cellClass.replace("text-right", "")} />
                     </Td>
                     <Td right>
                       <input name={`min_${p.id}`} defaultValue={weeksInput(p.minWeeks)} disabled={!edit} placeholder="общая" inputMode="decimal" aria-label={`Заявка, если меньше: ${p.name}`} className={cellClass} />

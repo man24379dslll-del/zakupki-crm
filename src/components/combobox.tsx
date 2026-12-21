@@ -32,6 +32,7 @@ export function Combobox({
   createPrefix,
   createLabel = "Добавить",
   autoSubmit,
+  onPick,
   className,
   inputClassName,
 }: {
@@ -45,6 +46,8 @@ export function Combobox({
   createPrefix?: string;
   createLabel?: string;
   autoSubmit?: boolean;
+  /** вызывается, когда значение выбрано или введено до конца */
+  onPick?: (value: string) => void;
   className?: string;
   inputClassName?: string;
 }) {
@@ -94,6 +97,7 @@ export function Combobox({
     setText(label);
     setTyped(false);
     setOpen(false);
+    onPick?.(v);
     if (autoSubmit && v !== value) setTimeout(() => hiddenRef.current?.form?.requestSubmit(), 0);
   }
   function choose(i: number) {

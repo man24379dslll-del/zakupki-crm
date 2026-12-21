@@ -54,6 +54,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/stock/products", label: "Товары и коробки", icon: "box" },
     { href: "/stock/norms", label: "Нормы и склады", icon: "sliders" },
   ];
+  // накладные и получатели — с паспортными данными, поэтому не для права «только смотреть»
+  if (can(u, PERMS.stockEdit)) stockItems.splice(2, 0, { href: "/stock/invoices", label: "Накладные", icon: "file" }, { href: "/stock/contacts", label: "Кому и от кого", icon: "contact" });
   const rail = modules.length > 1;
 
   const ny = isNewYear(today());

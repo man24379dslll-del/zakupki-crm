@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requirePagePerm } from "@/lib/auth";
-import { PERMS } from "@/lib/permissions";
+import { can, PERMS } from "@/lib/permissions";
 import { fmtQty } from "@/lib/format";
+import { invoicesBySnapshot } from "@/lib/services/invoices";
 import { hubShipmentsInOrder, loadStock, shipmentsInOrder, type StockData } from "@/lib/services/stock";
 import { pickNorm } from "@/lib/stock/calc";
 import { Alert, btnClass, Card, Empty, PageHeader, Table, Tabs, Td, Th } from "@/components/ui";
@@ -17,7 +18,7 @@ function boxes(qty: number, box: number | null) {
 }
 
 export default async function StockRequestsPage({ searchParams }: { searchParams: Promise<SP> }) {
-  await requirePagePerm(PERMS.stockView);
+  const u = await requirePagePerm(PERMS.stockView);
   const sp = await searchParams;
   const d = await loadStock();
   const title = (
@@ -39,6 +40,7 @@ export default async function StockRequestsPage({ searchParams }: { searchParams
   const tab = t === "buy" || t === "hub" ? t : "ship";
   const hubs = hubShipmentsInOrder(d);
   const ships = shipmentsInOrder(d);
+  const made = can(u, PERMS.stockEdit) ? await invoicesBySnapshot(d.snapshot.id) : null;
   const buys = d.plan.products.filter((p) => p.buy > 0);
   return (
     <>
@@ -52,8 +54,30 @@ export default async function StockRequestsPage({ searchParams }: { searchParams
         }
       />
       <Tabs base="/stock/requests" current={tab} tabs={[{ key: "ship", label: "С РЦ", count: ships.length }, { key: "hub", label: "С ХАБов на склады", count: hubs.length }, { key: "buy", label: "Закупка", count: buys.length }]} />
-      {tab === "ship" ? <Ship d={d} ships={ships} to={qp(sp, "to")} /> : tab === "hub" ? <FromHubs d={d} list={hubs} to={qp(sp, "to")} /> : <Buy d={d} buys={buys} />}
+      {tab === "ship" ? <Ship d={d} ships={ships} to={qp(sp, "to")} made={made} /> : tab === "hub" ? <FromHubs d={d} list={hubs} to={qp(sp, "to")} made={made} /> : <Buy d={d} buys={buys} />}
     </>
+  );
+}
+
+type Made = Awaited<ReturnType<typeof invoicesBySnapshot>> | null;
+
+/** Кнопка «Накладная» у заявки; если по этому отчёту накладная уже есть — ссылка на неё */
+function InvoiceLinks({ made, from, id, qty }: { made: Made; from: "rc" | "hub"; id: string; qty: number }) {
+  if (!made) return null;
+  const list = made.get(id) ?? [];
+  return (
+    <span className="float-right -my-1 flex items-center gap-2">
+      {list.map((i) => (
+        <Link key={i.id} href={`/stock/invoices/${i.id}`} className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 hover:underline">
+          накладная № {i.number}
+        </Link>
+      ))}
+      {qty > 0 && !list.length && (
+        <Link href={`/stock/invoices/new?from=${from}&to=${id}`} className={btnClass("secondary", "sm")}>
+          Создать накладную
+        </Link>
+      )}
+    </span>
   );
 }
 
@@ -63,7 +87,7 @@ const NormsLink = () => (
   </Link>
 );
 
-function Ship({ d, ships, to }: { d: StockData; ships: ReturnType<typeof shipmentsInOrder>; to: string }) {
+function Ship({ d, ships, to, made }: { d: StockData; ships: ReturnType<typeof shipmentsInOrder>; to: string; made: Made }) {
   const P = new Map(d.products.map((p) => [p.id, p]));
   const W = new Map(d.warehouses.map((w) => [w.id, w]));
   const one = to ? W.get(to) : undefined;
@@ -99,6 +123,7 @@ function Ship({ d, ships, to }: { d: StockData; ships: ReturnType<typeof shipmen
                   к отправке <b className="text-slate-900">{fmtQty(s.lines.reduce((a, l) => a + l.ship, 0))}</b> шт.
                 </span>
                 {short > 0 && <span className="text-amber-700">на РЦ не хватает {short} тов.</span>}
+                <InvoiceLinks made={made} from="rc" id={s.warehouseId} qty={s.lines.reduce((a, l) => a + l.ship, 0)} />
               </summary>
               <Table>
                 <thead>
@@ -145,7 +170,7 @@ function Ship({ d, ships, to }: { d: StockData; ships: ReturnType<typeof shipmen
   );
 }
 
-function FromHubs({ d, list: all, to }: { d: StockData; list: ReturnType<typeof hubShipmentsInOrder>; to: string }) {
+function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<typeof hubShipmentsInOrder>; to: string; made: Made }) {
   const P = new Map(d.products.map((p) => [p.id, p]));
   const one = to ? d.warehouses.find((w) => w.id === to) : undefined;
   const list = one ? all.filter((s) => s.warehouseId === to) : all;
@@ -181,6 +206,7 @@ function FromHubs({ d, list: all, to }: { d: StockData; list: ReturnType<typeof 
                   отправить <b className="text-slate-900">{fmtQty(s.lines.reduce((a, l) => a + l.ship, 0))}</b> шт.
                 </span>
                 {short > 0 && <span className="text-amber-700">на ХАБе не хватает {short} тов.</span>}
+                <InvoiceLinks made={made} from="hub" id={s.warehouseId} qty={s.lines.reduce((a, l) => a + l.ship, 0)} />
               </summary>
               <Table>
                 <thead>

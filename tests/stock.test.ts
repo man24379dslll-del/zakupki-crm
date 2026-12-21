@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { allocate, buildPlan, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type CalcProduct, type CalcWarehouse } from "../src/lib/stock/calc";
-import { guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
+import ExcelJS from "exceljs";
+import { byName, guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
+import { boxCount, contactName, invoiceXlsx, longDate, parseInvoiceTemplate } from "../src/lib/stock/invoice";
 import { parseReport, ReportError } from "../src/lib/stock/report";
 
 const N = { min: 2, target: 3 };
@@ -67,6 +69,31 @@ test("склады и коробки узнаются по названию", ()
 
 test("чужой файл — понятная ошибка", async () => {
   await assert.rejects(parseReport(Buffer.from("не excel")), ReportError);
+});
+
+test("накладная: коробки, дата, имя получателя", async () => {
+  assert.equal(boxCount(90, 60), 1.5);
+  assert.equal(boxCount(90, null), null);
+  assert.match(longDate("2026-12-21"), /^21 декабря 2026/);
+  assert.equal(contactName("Калуга / г. Калуга, ул. Мира / Иванов И. И., тел."), "Калуга");
+  assert.equal(byName([["А, капли", 1], ["А, гель", 2]], "А"), null, "разные значения — не угадываем");
+  const buf = await invoiceXlsx({ number: 7, date: "2026-12-21", senderText: "РЦ / адрес", recipientText: "Калуга / адрес", delivery: "TK", note: "Инструкции — в ассортименте", items: [{ name: "Амокардин", boxQty: 54, qty: 108, shelfLife: "24 мес.", note: null }, { name: "Новый", boxQty: null, qty: 5, shelfLife: null, note: "хрупкое" }] });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  const ws = wb.worksheets[0];
+  assert.match(String(ws.getCell("A1").value), /№ 7 от 21 декабря 2026/);
+  assert.equal(ws.getCell("C7").result, 2);
+  assert.equal(ws.getCell("D9").result, 113);
+  // собственный файл читается как шаблон — столбцы на тех же местах
+  assert.deepEqual((await parseInvoiceTemplate(buf)).goods.map((g) => [g.name, g.box, g.shelf]), [["Амокардин", 54, "24 мес."], ["Новый", null, null]]);
+});
+
+const TPL = process.env.TEST_INVOICE_XLSX;
+test("шаблон накладной читается целиком", { skip: !TPL || !existsSync(TPL) }, async () => {
+  const t = await parseInvoiceTemplate(readFileSync(TPL!));
+  assert.equal(t.contacts.length, 29);
+  assert.equal(t.goods.length, 104);
+  assert.equal(byName(t.goods.map((g) => [g.name, g.box] as const), "AlfaPlay 60 капс."), 108);
 });
 
 const FILE = process.env.TEST_STOCK_XLSX;

@@ -140,15 +140,17 @@ export async function saveStockProductsAction(_: ActionResult, fd: FormData): Pr
         const min = weeks(fd, `min_${p.id}`, p.name);
         const target = weeks(fd, `target_${p.id}`, p.name);
         checkPair(min, target, p.name);
+        const shelf = fstr(fd.get(`shelf_${p.id}`))?.slice(0, 40) ?? null;
         const ignored = fd.get(`use_${p.id}`) !== "1";
         const changes: Changes = {};
         if (p.boxQty !== box) changes["В коробке, шт."] = [p.boxQty, box];
+        if (p.shelfLife !== shelf) changes["Срок годности"] = [p.shelfLife, shelf];
         if (num(p.minWeeks) !== min) changes["Заявка, если меньше, нед."] = [num(p.minWeeks), min];
         if (num(p.targetWeeks) !== target) changes["Довозить до, нед."] = [num(p.targetWeeks), target];
         if (p.isIgnored !== ignored) changes["Учитывать остатки"] = [p.isIgnored ? "нет" : "да", ignored ? "нет" : "да"];
         if (!Object.keys(changes).length) continue;
         count++;
-        await tx.update(schema.stockProducts).set({ boxQty: box, minWeeks: str(min), targetWeeks: str(target), isIgnored: ignored }).where(eq(schema.stockProducts.id, p.id));
+        await tx.update(schema.stockProducts).set({ boxQty: box, shelfLife: shelf, minWeeks: str(min), targetWeeks: str(target), isIgnored: ignored }).where(eq(schema.stockProducts.id, p.id));
         await logActivity(tx, { userId: u.id, action: "update", entityType: "stock", entityId: p.id, summary: `Остатки: изменён товар «${p.name}»`, changes });
       }
     });

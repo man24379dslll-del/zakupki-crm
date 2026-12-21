@@ -513,6 +513,8 @@ export const stockProducts = pgTable("stock_products", {
   name: text("name").notNull(),
   key: text("key").notNull().unique(),
   boxQty: integer("box_qty"),
+  /// срок годности для накладной, как печатается: «24 мес.»
+  shelfLife: text("shelf_life"),
   productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
   /// остатки не ведутся (газеты, купоны): в расчёте не участвует
   isIgnored: boolean("is_ignored").notNull().default(false),
@@ -546,6 +548,57 @@ export const stockRows = pgTable(
     avgDaily: priceCol("avg_daily").notNull().default("0"),
   },
   (t) => [primaryKey({ columns: [t.snapshotId, t.warehouseId, t.productId] })],
+);
+
+/// отправители и получатели накладных; details — строка для печати целиком (адрес, ФИО, паспорт, телефон): персональные данные
+export const stockContacts = pgTable("stock_contacts", {
+  id: id(),
+  name: text("name").notNull(),
+  key: text("key").notNull().unique(),
+  details: text("details").notNull(),
+  /// чей это склад в остатках: по нему накладная сама подставляет отправителя и получателя
+  warehouseId: uuid("warehouse_id").references(() => stockWarehouses.id, { onDelete: "set null" }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: created(),
+});
+
+/// расходные накладные; sender_text / recipient_text — как напечатано, чтобы правка справочника не меняла старые
+export const stockInvoices = pgTable(
+  "stock_invoices",
+  {
+    id: id(),
+    number: serial("number").notNull(),
+    date: date("date").notNull(),
+    senderId: uuid("sender_id").notNull().references(() => stockContacts.id),
+    recipientId: uuid("recipient_id").notNull().references(() => stockContacts.id),
+    senderText: text("sender_text").notNull(),
+    recipientText: text("recipient_text").notNull(),
+    delivery: text("delivery").$type<"AVIA" | "TK">(),
+    note: text("note"),
+    /// по заявке из какого отчёта сделана; пусто — вручную
+    snapshotId: uuid("snapshot_id").references(() => stockSnapshots.id),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: created(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [index("stock_invoices_date_idx").on(t.date)],
+);
+
+export const stockInvoiceItems = pgTable(
+  "stock_invoice_items",
+  {
+    id: id(),
+    invoiceId: uuid("invoice_id").notNull().references(() => stockInvoices.id, { onDelete: "cascade" }),
+    /// пусто — товар вписан вручную
+    productId: uuid("product_id").references(() => stockProducts.id),
+    name: text("name").notNull(),
+    boxQty: integer("box_qty"),
+    qty: integer("qty").notNull(),
+    shelfLife: text("shelf_life"),
+    note: text("note"),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("stock_invoice_items_invoice_idx").on(t.invoiceId)],
 );
 
 export const settings = pgTable("settings", {
