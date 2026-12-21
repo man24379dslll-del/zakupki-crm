@@ -81,7 +81,7 @@ async function ImportTab() {
   );
 }
 
-const ENTITY_LABEL: Record<string, string> = { legal: "Юрлицо", direction: "Направление", contract: "Договор", order: "Заказ", delivery: "Поставка", payment: "Оплата", supplier: "Поставщик", product: "Товар", task: "Задача", user: "Пользователь", import: "Импорт", settings: "Настройки" };
+const ENTITY_LABEL: Record<string, string> = { legal: "Юрлицо", direction: "Направление", contract: "Договор", order: "Заказ", delivery: "Поставка", payment: "Оплата", supplier: "Поставщик", product: "Товар", task: "Задача", user: "Пользователь", import: "Импорт", settings: "Настройки", stock: "Остатки" };
 const ACTION_LABEL: Record<string, string> = { create: "создание", update: "изменение", delete: "удаление", status: "статус", login: "вход", import: "импорт", rollback: "откат", restore: "восстановление", merge: "объединение", upload: "файл", delivery: "поставка", payment: "оплата" };
 
 async function AuditTab({ sp, canUndo }: { sp: SP; canUndo: boolean }) {

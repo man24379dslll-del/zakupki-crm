@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { allocate, buildPlan, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type CalcProduct, type CalcWarehouse } from "../src/lib/stock/calc";
+import { guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
+import { parseReport, ReportError } from "../src/lib/stock/report";
+
+const N = { min: 2, target: 3 };
+const wh = (id: string, kind: CalcWarehouse["kind"], parentId: string | null = null): CalcWarehouse => ({ id, name: id, kind, parentId, min: null, target: null });
+const pr = (boxQty: number | null = null, ordered = 0): CalcProduct => ({ id: "p", name: "p", boxQty, min: null, target: null, ordered });
+const row = (warehouseId: string, qty: number, avgDaily: number, inTransit = 0) => ({ warehouseId, productId: "p", qty, inTransit, avgDaily });
+
+test("норма: меньше 2 недель — довезти до 3, ровно 2 — уже хватает", () => {
+  assert.equal(shortage(13, 1, N), 8);
+  assert.equal(shortage(14, 1, N), 0);
+  assert.equal(shortage(0, 0, N), 0, "нет продаж — не заказываем");
+  assert.equal(weeksLeft(10, 0), null);
+  assert.deepEqual(pickNorm(N, { min: 5, target: null }), { min: 5, target: 5 }, "верх не меньше низа");
+  assert.deepEqual(pickNorm(N, { min: 4, target: 6 }, { min: 1, target: null }), { min: 1, target: 6 });
+});
+
+test("делёж остатка РЦ: хватает — коробками, не хватает — поровну по потребности и не больше остатка", () => {
+  assert.deepEqual(allocate([3, 25], 100, 10), [10, 30]);
+  assert.deepEqual(allocate([50, 50], 0, 10), [0, 0]);
+  for (const [needs, av, box] of [[[60, 30, 10], 50, 10], [[7, 5, 3], 11, null], [[100, 80], 95, 30], [[5, 5], 7, 10]] as [number[], number, number | null][]) {
+    const r = allocate(needs, av, box);
+    assert.equal(r.reduce((a, x) => a + x, 0), av, JSON.stringify(r));
+    assert.ok(r.every((x) => x >= 0));
+  }
+});
+
+test("ХАБ просит за себя и за свои склады, сначала раздаёт свой запас", () => {
+  const W = [wh("rc", "RC"), wh("hub", "HUB"), wh("a", "STORE", "hub"), wh("b", "STORE", "hub"), wh("d", "STORE")];
+  // a: нужно 21; b: хватает; у ХАБа 100 при расходе 1/день — после раздачи 79, с РЦ ничего не нужно
+  let p = buildPlan([row("rc", 1000, 0), row("hub", 100, 1), row("a", 0, 1), row("b", 50, 1)], W, [pr()], DEFAULT_NORMS);
+  assert.equal(p.shipments.length, 0);
+  assert.deepEqual(p.fromHubs.map((s) => [s.warehouseId, s.hubId, s.lines[0].need, s.lines[0].ship]), [["a", "hub", 21, 21]], "ХАБ отправляет складу из своего запаса");
+  // у ХАБа 20: после раздачи −1 → 21 себе + 1
+  p = buildPlan([row("rc", 1000, 0), row("hub", 20, 1), row("a", 0, 1), row("d", 7, 1)], W, [pr(10)], DEFAULT_NORMS);
+  const hub = p.shipments.find((s) => s.warehouseId === "hub")!.lines[0];
+  assert.equal(hub.need, 22);
+  assert.equal(hub.ship, 30, "целыми коробками");
+  assert.equal(p.fromHubs[0].lines[0].ship, 20, "сейчас — только то, что есть на ХАБе");
+  assert.deepEqual(hub.stores, [{ warehouseId: "a", need: 21 }]);
+  assert.equal(p.shipments.find((s) => s.warehouseId === "d")!.lines[0].need, 14, "склад без ХАБа — напрямую с РЦ");
+  assert.equal(p.products[0].rcLeft, 1000 - 30 - 20);
+});
+
+test("закупка: учитывает уже заказанное и то, что склады недополучили", () => {
+  const W = [wh("rc", "RC"), wh("d", "STORE")];
+  const rows = [row("rc", 10, 0), row("d", 0, 1)];
+  // нужно 21, отправили 10, не хватило 11; запас на 8 недель = 56 → 67
+  assert.equal(buildPlan(rows, W, [pr()], DEFAULT_NORMS).products[0].buy, 67);
+  assert.equal(buildPlan(rows, W, [pr(null, 100)], DEFAULT_NORMS).products[0].buy, 0, "100 шт. уже едут от поставщика");
+  assert.equal(buildPlan(rows, W, [pr(50)], DEFAULT_NORMS).products[0].buy, 100);
+});
+
+test("склады и коробки узнаются по названию", () => {
+  assert.equal(warehouseShort("(FG) склад фасовки Нижний Новгород"), "Нижний Новгород");
+  assert.deepEqual(guessWarehouse("(FG)Склад РЦ Москва"), { kind: "RC", hub: null });
+  assert.deepEqual(guessWarehouse("(FG)Склад фасовки Уфа"), { kind: "HUB", hub: null });
+  assert.deepEqual(guessWarehouse("(FG)Склад фасовки Ростов-на-Дону"), { kind: "STORE", hub: "Краснодар" });
+  assert.deepEqual(guessWarehouse("(FG)Склад фасовки Калуга"), { kind: "STORE", hub: null });
+  assert.equal(guessBox("Амокардин"), 54);
+  assert.equal(guessBox("Нет такого товара"), null);
+});
+
+test("чужой файл — понятная ошибка", async () => {
+  await assert.rejects(parseReport(Buffer.from("не excel")), ReportError);
+});
+
+const FILE = process.env.TEST_STOCK_XLSX;
+test("отчёт из СРМ читается целиком", { skip: !FILE || !existsSync(FILE) }, async () => {
+  const r = await parseReport(readFileSync(FILE!));
+  assert.equal(r.warehouses.length, 58);
+  assert.equal(r.salesDays, 7);
+  const sum = r.warehouses.flatMap((w) => w.items).reduce((a, i) => a + i.qty, 0);
+  assert.equal(sum, r.total);
+  assert.equal(r.warehouses.flatMap((w) => w.items).length, 3838);
+});

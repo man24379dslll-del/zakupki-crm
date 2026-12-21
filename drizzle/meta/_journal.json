@@ -71,6 +71,13 @@
       "when": 1797844212022,
       "tag": "0009_order_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797857934359,
+      "tag": "0010_stock",
+      "breakpoints": true
     }
   ]
 }

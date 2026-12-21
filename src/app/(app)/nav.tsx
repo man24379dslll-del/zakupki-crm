@@ -2,17 +2,62 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen } from "lucide-react";
+import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart } from "lucide-react";
 
-const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen };
+const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart };
 export type NavItem = { href: string; label: string; icon: keyof typeof icons; badge?: number; badgeTone?: "red" };
+
+/** Модули программы. Новый модуль: добавить сюда, его меню — в layout.tsx, право доступа — в permissions.ts */
+export type ModuleKey = "purchases" | "stock";
+const MODULES: { key: ModuleKey; href: string; label: string; icon: keyof typeof icons }[] = [
+  { key: "purchases", href: "/", label: "Закупки", icon: "cart" },
+  { key: "stock", href: "/stock", label: "Остатки", icon: "boxes" },
+];
+const moduleOf = (path: string): ModuleKey => (path === "/stock" || path.startsWith("/stock/") ? "stock" : "purchases");
+
+/** Переключатель модулей: полоса справа, на телефоне — кнопки над меню. Один модуль — переключать нечего */
+export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMenu?: boolean }) {
+  const current = moduleOf(usePathname());
+  const list = MODULES.filter((m) => allowed.includes(m.key));
+  if (list.length < 2) return null;
+  return (
+    <nav aria-label="Модули" className={inMenu ? "mx-2 mb-3 flex gap-1 rounded-lg bg-slate-100 p-1 lg:hidden" : "flex flex-col items-center gap-1 px-1 py-3"}>
+      {!inMenu && <div className="mb-1 text-[10px] font-medium text-slate-400">Модули</div>}
+      {list.map((m) => {
+        const Icon = icons[m.icon];
+        const active = m.key === current;
+        return (
+          <Link
+            key={m.key}
+            href={m.href}
+            aria-current={active ? "page" : undefined}
+            title={`Модуль «${m.label}»`}
+            className={clsx(
+              "flex items-center justify-center font-medium",
+              inMenu ? "flex-1 gap-1.5 rounded-md px-2 py-1.5 text-xs" : "w-full flex-col gap-1 rounded-lg py-2 text-[10.5px]",
+              active ? (inMenu ? "bg-white text-brand-700 shadow-sm" : "bg-brand-50 text-brand-700") : "text-slate-500 hover:bg-slate-50 hover:text-slate-900",
+            )}
+          >
+            <Icon size={inMenu ? 15 : 20} strokeWidth={1.8} />
+            {m.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Показывает содержимое только в своём модуле */
+export function InModule({ module, children }: { module: ModuleKey; children: React.ReactNode }) {
+  return moduleOf(usePathname()) === module ? <>{children}</> : null;
+}
 
 export function NavLinks({ items }: { items: NavItem[] }) {
   const path = usePathname();
   return (
     <nav className="space-y-0.5 px-2">
       {items.map((it) => {
-        const active = it.href === "/" ? path === "/" : path.startsWith(it.href);
+        const active = it.href === "/" ? path === "/" : it.href === "/stock" ? path === "/stock" || /^\/stock\/[wp]\//.test(path) : path.startsWith(it.href);
         const Icon = icons[it.icon];
         return (
           <Link

@@ -490,6 +490,64 @@ export const savedViews = pgTable("saved_views", {
   createdAt: created(),
 });
 
+// ---------- модуль «Остатки» ----------
+/// склады из отчёта СРМ: РЦ, ХАБы и обычные; parent_id — какой ХАБ снабжает склад (пусто — напрямую с РЦ)
+export const stockWarehouses = pgTable("stock_warehouses", {
+  id: id(),
+  name: text("name").notNull(),
+  shortName: text("short_name").notNull(),
+  key: text("key").notNull().unique(),
+  kind: text("kind").$type<"RC" | "HUB" | "STORE">().notNull().default("STORE"),
+  parentId: uuid("parent_id"),
+  /// не участвует в расчёте
+  isIgnored: boolean("is_ignored").notNull().default(false),
+  /// своя норма в неделях; пусто — общая
+  minWeeks: numeric("min_weeks", { precision: 6, scale: 1 }),
+  targetWeeks: numeric("target_weeks", { precision: 6, scale: 1 }),
+  createdAt: created(),
+});
+
+/// товары из отчёта СРМ; product_id — тот же товар в модуле «Закупки»
+export const stockProducts = pgTable("stock_products", {
+  id: id(),
+  name: text("name").notNull(),
+  key: text("key").notNull().unique(),
+  boxQty: integer("box_qty"),
+  productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+  /// остатки не ведутся (газеты, купоны): в расчёте не участвует
+  isIgnored: boolean("is_ignored").notNull().default(false),
+  minWeeks: numeric("min_weeks", { precision: 6, scale: 1 }),
+  targetWeeks: numeric("target_weeks", { precision: 6, scale: 1 }),
+  createdAt: created(),
+});
+
+/// один загруженный отчёт; источник — файл, позже — API
+export const stockSnapshots = pgTable("stock_snapshots", {
+  id: id(),
+  source: text("source").$type<"file" | "api">().notNull().default("file"),
+  fileName: text("file_name"),
+  salesDays: integer("sales_days"),
+  createdById: uuid("created_by_id").references(() => users.id),
+  createdAt: created(),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+});
+
+export const stockRows = pgTable(
+  "stock_rows",
+  {
+    snapshotId: uuid("snapshot_id").notNull().references(() => stockSnapshots.id, { onDelete: "cascade" }),
+    warehouseId: uuid("warehouse_id").notNull().references(() => stockWarehouses.id),
+    productId: uuid("product_id").notNull().references(() => stockProducts.id),
+    qty: qty("qty").notNull(),
+    inTransit: qty("in_transit").notNull().default("0"),
+    packed: qty("packed").notNull().default("0"),
+    returns: qty("returns").notNull().default("0"),
+    returnsForecast: qty("returns_forecast").notNull().default("0"),
+    avgDaily: priceCol("avg_daily").notNull().default("0"),
+  },
+  (t) => [primaryKey({ columns: [t.snapshotId, t.warehouseId, t.productId] })],
+);
+
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),

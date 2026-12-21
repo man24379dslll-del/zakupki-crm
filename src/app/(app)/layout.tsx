@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { can, PERMS, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
-import { NavLinks, type NavItem } from "./nav";
+import { InModule, ModuleSwitcher, NavLinks, type ModuleKey, type NavItem } from "./nav";
 import { ensureTaskReminders } from "@/lib/services/reminders";
 import { ensureContractReminders } from "@/lib/services/contracts";
 import { orderScope, ORDER_STATS, OVERDUE_SQL } from "@/lib/services/orders";
@@ -46,6 +46,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (can(u, PERMS.settingsEdit) || can(u, PERMS.importRun) || can(u, PERMS.auditView)) items.push({ href: "/settings", label: "Настройки", icon: "settings" });
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 
+  const modules: ModuleKey[] = ["purchases"];
+  if (can(u, PERMS.stockView)) modules.push("stock");
+  const stockItems: NavItem[] = [
+    { href: "/stock", label: "Остатки", icon: "boxes" },
+    { href: "/stock/requests", label: "Заявки", icon: "send" },
+    { href: "/stock/products", label: "Товары и коробки", icon: "box" },
+    { href: "/stock/norms", label: "Нормы и склады", icon: "sliders" },
+  ];
+  const rail = modules.length > 1;
+
   const ny = isNewYear(today());
   const sidebar = (
     <div className="flex h-full flex-col">
@@ -55,7 +65,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </div>
         <div className="text-sm font-semibold">CRM закупок</div>
       </div>
-      <NavLinks items={items} />
+      <ModuleSwitcher allowed={modules} inMenu />
+      <InModule module="purchases">
+        <NavLinks items={items} />
+      </InModule>
+      <InModule module="stock">
+        <NavLinks items={stockItems} />
+      </InModule>
       <div className="mt-auto border-t border-slate-100 p-3">
         <Link href="/profile" className="block rounded-lg px-2 py-1.5 hover:bg-slate-50">
           <div className="truncate text-sm font-medium text-slate-800">{u.name}</div>
@@ -71,9 +87,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const canEdit = can(u, PERMS.ordersEdit);
   return (
-    <div className="lg:pl-60 print:pl-0">
+    <div className={rail ? "lg:pl-60 lg:pr-16 print:p-0" : "lg:pl-60 print:pl-0"}>
       {ny && <Snow />}
       <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-slate-200 bg-white lg:block print:hidden">{sidebar}</aside>
+      {rail && (
+        <aside className="fixed inset-y-0 right-0 z-20 hidden w-16 border-l border-slate-200 bg-white lg:block print:hidden">
+          <ModuleSwitcher allowed={modules} />
+        </aside>
+      )}
       <header className="sticky top-0 z-30 flex items-center print:hidden gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
         <MobileNavToggle>{sidebar}</MobileNavToggle>
         <form action="/search" className="min-w-0 flex-1">
@@ -84,6 +105,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <span className="hidden sm:inline">Календарь поставок</span>
         </Link>
         {canEdit && (
+          <InModule module="purchases">
           <div className="hidden gap-1.5 md:flex">
             <Link href="/orders/new" className={btnClass("primary", "sm")}>
               + Заказ
@@ -95,6 +117,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               + Оплата
             </Link>
           </div>
+          </InModule>
         )}
         <Link href="/notifications" className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100" aria-label="Уведомления">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -104,7 +127,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </Link>
       </header>
       {ny && <Garland />}
-      <main className="mx-auto max-w-[1400px] px-3 py-5 sm:px-6 print:max-w-none print:p-0">{children}</main>
+      <main className={`mx-auto max-w-[1400px] px-3 py-5 sm:px-6 print:max-w-none print:p-0 ${rail ? "lg:px-3 2xl:px-6" : ""}`}>{children}</main>
     </div>
   );
 }

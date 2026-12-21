@@ -73,6 +73,7 @@ export async function mergeProductsAction(_: ActionResult, fd: FormData): Promis
         await tx.update(schema.supplyPlanEntries).set({ productId: target }).where(eq(schema.supplyPlanEntries.productId, s));
         await tx.execute(sql`INSERT INTO product_suppliers (product_id, supplier_id, is_main) SELECT ${target}, supplier_id, false FROM product_suppliers WHERE product_id = ${s} ON CONFLICT DO NOTHING`);
         await tx.delete(schema.productSuppliers).where(eq(schema.productSuppliers.productId, s));
+        await tx.update(schema.stockProducts).set({ productId: target }).where(eq(schema.stockProducts.productId, s));
         await tx.update(schema.products).set({ mergedIntoId: target, isActive: false }).where(eq(schema.products.id, s));
         await logActivity(tx, { userId: u.id, action: "merge", entityType: "product", entityId: target, summary: `Объединён дубль «${p.name}» → «${t.name}»`, changes: { Товар: [p.name, t.name] }, ip: await clientIp() });
       }
