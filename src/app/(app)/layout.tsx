@@ -43,7 +43,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/tasks", label: "Задачи", icon: "check", badge: c.tasks },
   ];
   if (can(u, PERMS.statsViewAll)) items.push({ href: "/analytics", label: "Аналитика", icon: "chart" });
-  if (can(u, PERMS.usersManage)) items.push({ href: "/users", label: "Пользователи", icon: "users" });
   if (can(u, PERMS.settingsEdit) || can(u, PERMS.importRun) || can(u, PERMS.auditView)) items.push({ href: "/settings", label: "Настройки", icon: "settings" });
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 
@@ -51,6 +50,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const stockView = can(u, PERMS.stockView);
   const stockCount = can(u, PERMS.stockEdit);
   if (stockView || stockCount) modules.push("stock");
+  // пользователи — отдельный модуль: открываются из любого модуля, без переключения
+  if (can(u, PERMS.usersManage)) modules.push("users");
+  const userItems: NavItem[] = [{ href: "/users", label: "Пользователи", icon: "users" }];
   const stockItems: NavItem[] = stockView
     ? [
         { href: "/stock", label: "Остатки", icon: "boxes" },
@@ -81,6 +83,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </InModule>
       <InModule module="stock">
         <NavLinks items={stockItems} />
+      </InModule>
+      <InModule module="users">
+        <NavLinks items={userItems} />
       </InModule>
       <div className="mt-auto border-t border-slate-100 p-3">
         <Link href="/profile" className="block rounded-lg px-2 py-1.5 hover:bg-slate-50">

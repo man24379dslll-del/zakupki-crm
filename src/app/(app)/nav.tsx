@@ -8,12 +8,13 @@ const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Build
 export type NavItem = { href: string; label: string; icon: keyof typeof icons; badge?: number; badgeTone?: "red" };
 
 /** Модули программы. Новый модуль: добавить сюда, его меню — в layout.tsx, право доступа — в permissions.ts */
-export type ModuleKey = "purchases" | "stock";
+export type ModuleKey = "purchases" | "stock" | "users";
 const MODULES: { key: ModuleKey; href: string; label: string; icon: keyof typeof icons }[] = [
   { key: "purchases", href: "/", label: "Закупки", icon: "cart" },
   { key: "stock", href: "/stock", label: "Остатки", icon: "boxes" },
+  { key: "users", href: "/users", label: "Пользо\u00adватели", icon: "users" }, // мягкий перенос: в полосе справа не помещается
 ];
-const moduleOf = (path: string): ModuleKey => (path === "/stock" || path.startsWith("/stock/") ? "stock" : "purchases");
+const moduleOf = (path: string): ModuleKey => (path === "/stock" || path.startsWith("/stock/") ? "stock" : path === "/users" || path.startsWith("/users/") ? "users" : "purchases");
 
 /** Переключатель модулей: полоса справа, на телефоне — кнопки над меню. Один модуль — переключать нечего */
 export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMenu?: boolean }) {
@@ -31,10 +32,10 @@ export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMe
             key={m.key}
             href={m.href}
             aria-current={active ? "page" : undefined}
-            title={`Модуль «${m.label}»`}
+            title={`Модуль «${m.label.replace("\u00ad", "")}»`}
             className={clsx(
               "flex items-center justify-center font-medium",
-              inMenu ? "flex-1 gap-1.5 rounded-md px-2 py-1.5 text-xs" : "w-full flex-col gap-1 rounded-lg py-2 text-[10.5px]",
+              inMenu ? "flex-1 gap-1.5 rounded-md px-2 py-1.5 text-xs" : "w-full flex-col gap-1 rounded-lg px-0.5 py-2 text-center text-[10.5px] leading-tight",
               active ? (inMenu ? "bg-white text-brand-700 shadow-sm" : "bg-brand-50 text-brand-700") : "text-slate-500 hover:bg-slate-50 hover:text-slate-900",
             )}
           >
