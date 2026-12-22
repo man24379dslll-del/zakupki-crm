@@ -46,5 +46,5 @@ export function byName<T>(list: readonly (readonly [name: string, value: T])[], 
 /** Сколько в коробке по списку из ТЗ */
 export const guessBox = (name: string) => byName(BOXES, name);
 
-/** В отчёте у газет, каталогов и купонов стоит условный остаток около миллиона — по ним остатки не ведутся */
+/** В СРМ у газет, каталогов и купонов стоит условный остаток около миллиона — по ним остатки не ведутся */
 export const FAKE_STOCK = 900_000;

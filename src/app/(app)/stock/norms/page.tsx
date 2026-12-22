@@ -1,12 +1,10 @@
-import { desc, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requirePagePerm } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
-import { fmtDateTime } from "@/lib/format";
-import { loadNorms } from "@/lib/services/stock";
-import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
-import { Badge, Card, Empty, Field, Input, PageHeader, Table, Td, Th } from "@/components/ui";
-import { deleteSnapshotAction, saveNormsAction, saveWarehousesAction } from "../actions";
+import { loadNorms, loadSalesDays } from "@/lib/services/stock";
+import { ActionForm, SubmitButton } from "@/components/client";
+import { Card, Field, Input, PageHeader, Table, Td, Th } from "@/components/ui";
+import { saveNormsAction, saveWarehousesAction } from "../actions";
 import { cellClass, NoReport, TestBadge, weeksInput } from "../parts";
 
 export const metadata = { title: "Нормы и склады" };
@@ -14,17 +12,7 @@ export const metadata = { title: "Нормы и склады" };
 export default async function StockNormsPage() {
   const u = await requirePagePerm(PERMS.stockView);
   const edit = can(u, PERMS.stockEdit);
-  const [norms, all, snaps] = await Promise.all([
-    loadNorms(),
-    db.select().from(schema.stockWarehouses),
-    db
-      .select({ id: schema.stockSnapshots.id, fileName: schema.stockSnapshots.fileName, createdAt: schema.stockSnapshots.createdAt, by: schema.users.name })
-      .from(schema.stockSnapshots)
-      .leftJoin(schema.users, eq(schema.users.id, schema.stockSnapshots.createdById))
-      .where(isNull(schema.stockSnapshots.deletedAt))
-      .orderBy(desc(schema.stockSnapshots.createdAt))
-      .limit(20),
-  ]);
+  const [norms, salesDays, all] = await Promise.all([loadNorms(), loadSalesDays(), db.select().from(schema.stockWarehouses)]);
   const order = { RC: 0, HUB: 1, STORE: 2 };
   const list = [...all].sort((a, b) => order[a.kind] - order[b.kind] || a.shortName.localeCompare(b.shortName, "ru"));
   const hubs = list.filter((w) => w.kind === "HUB" && !w.isIgnored);
@@ -42,7 +30,7 @@ export default async function StockNormsPage() {
       />
       <Card title="Общие нормы, в неделях продаж" className="mb-4">
         <ActionForm action={saveNormsAction}>
-          <fieldset disabled={!edit} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <fieldset disabled={!edit} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <Field label="Склады: заявка, если запаса меньше">
               <Input name="storeMin" defaultValue={weeksInput(norms.store.min)} inputMode="decimal" required />
             </Field>
@@ -54,6 +42,9 @@ export default async function StockNormsPage() {
             </Field>
             <Field label="Закупка: закупать до">
               <Input name="buyTarget" defaultValue={weeksInput(norms.buy.target)} inputMode="decimal" required />
+            </Field>
+            <Field label="Средний расход: продажи за, дней" hint="Списано по заказам минус возвраты, по данным СРМ">
+              <Input name="salesDays" defaultValue={String(salesDays)} inputMode="numeric" required />
             </Field>
           </fieldset>
           {edit && (
@@ -118,33 +109,6 @@ export default async function StockNormsPage() {
               </div>
             )}
           </ActionForm>
-        )}
-      </Card>
-      <Card title="Загруженные отчёты" pad={false}>
-        {snaps.length ? (
-          <Table>
-            <tbody>
-              {snaps.map((x, i) => (
-                <tr key={x.id}>
-                  <Td>
-                    <span className="mr-2">{fmtDateTime(x.createdAt)}</span>
-                    {i === 0 && <Badge tone="green">действует</Badge>}
-                  </Td>
-                  <Td>{x.fileName ?? "—"}</Td>
-                  <Td>{x.by ?? "—"}</Td>
-                  <Td right>
-                    {edit && (
-                      <ConfirmButton action={deleteSnapshotAction} question={i === 0 && snaps.length > 1 ? "Удалить? Расчёт вернётся к предыдущему отчёту" : "Удалить отчёт?"} hidden={{ id: x.id }}>
-                        Удалить
-                      </ConfirmButton>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : (
-          <Empty>Пока ничего не загружено</Empty>
         )}
       </Card>
     </>

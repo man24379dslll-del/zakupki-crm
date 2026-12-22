@@ -1,48 +1,27 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requirePerm } from "@/lib/auth";
 import { PERMS } from "@/lib/permissions";
 import { logActivity, type Changes } from "@/lib/audit";
 import { fnum, fstr, safe, UserError } from "@/lib/forms";
-import { fmtQty } from "@/lib/format";
-import { parseReport, ReportError } from "@/lib/stock/report";
+import { StockApiError } from "@/lib/stock/api";
 import type { Norms } from "@/lib/stock/calc";
-import { ingestReport, loadNorms, NORMS_KEY } from "@/lib/services/stock";
+import { loadNorms, loadSalesDays, NORMS_KEY, refreshStock, stockApiConfig } from "@/lib/services/stock";
 import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
 
-export async function uploadStockAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+export async function refreshStockAction(_: ActionResult, _fd: FormData): Promise<ActionResult> {
   return safe(async () => {
-    const u = await requirePerm(PERMS.stockEdit);
-    const f = fd.get("file");
-    if (!(f instanceof File) || !f.size) throw new UserError("Выберите файл отчёта");
-    if (f.size > 20 * 1024 * 1024) throw new UserError("Файл больше 20 МБ");
-    const report = await parseReport(Buffer.from(await f.arrayBuffer())).catch((e) => {
-      throw e instanceof ReportError ? new UserError(e.message) : e;
+    const u = await requirePerm(PERMS.stockView);
+    const r = await refreshStock(u.id).catch((e) => {
+      throw e instanceof StockApiError ? new UserError(e.message) : e;
     });
-    const sum = report.warehouses.reduce((a, w) => a + w.items.reduce((b, i) => b + i.qty, 0), 0);
-    if (report.total !== null && Math.abs(sum - report.total) > 0.5 && fd.get("confirm") !== "1")
-      return { needConfirm: `Сумма остатков по товарам (${fmtQty(sum)}) не совпадает с итогом в отчёте (${fmtQty(report.total)}). Возможно, файл выгружен не полностью. Всё равно загрузить?` };
-    const r = await ingestReport(report, { source: "file", fileName: f.name, userId: u.id });
     revalidatePath("/stock", "layout");
     const extra = [r.newWarehouses && `новых складов ${r.newWarehouses}`, r.newProducts && `новых товаров ${r.newProducts}`, r.ignored && `из них без учёта остатков (газеты, купоны) ${r.ignored}`].filter(Boolean).join(", ");
-    return { ok: `Загружено: складов ${r.warehouses}, товаров ${r.products}${extra ? ` (${extra})` : ""}. Заявки пересчитаны.` };
-  });
-}
-
-export async function deleteSnapshotAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
-  return safe(async () => {
-    const u = await requirePerm(PERMS.stockEdit);
-    const id = String(fd.get("id"));
-    if (!UUID.test(id)) throw new UserError("Отчёт не найден");
-    const [s] = await db.update(schema.stockSnapshots).set({ deletedAt: new Date() }).where(and(eq(schema.stockSnapshots.id, id), isNull(schema.stockSnapshots.deletedAt))).returning();
-    if (!s) throw new UserError("Отчёт уже удалён");
-    await logActivity(db, { userId: u.id, action: "delete", entityType: "stock", entityId: id, summary: `Удалён отчёт об остатках «${s.fileName ?? "без имени"}»` });
-    revalidatePath("/stock", "layout");
-    return { ok: "Удалено" };
+    return { ok: `Обновлено: складов ${r.warehouses}, товаров ${r.products}${extra ? ` (${extra})` : ""}. Заявки пересчитаны.` };
   });
 }
 
@@ -62,7 +41,7 @@ const num = (v: string | null) => (v === null ? null : Number(v));
 export async function saveNormsAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
     const u = await requirePerm(PERMS.stockEdit);
-    const before = await loadNorms();
+    const [before, daysBefore] = await Promise.all([loadNorms(), loadSalesDays()]);
     const read = (k: "store" | "buy", what: string) => {
       const min = weeks(fd, `${k}Min`, what);
       const target = weeks(fd, `${k}Target`, what);
@@ -70,7 +49,9 @@ export async function saveNormsAction(_: ActionResult, fd: FormData): Promise<Ac
       checkPair(min, target, what);
       return { min, target };
     };
-    const value: Norms = { store: read("store", "Склады"), buy: read("buy", "Закупка") };
+    const salesDays = fnum(fd.get("salesDays"));
+    if (salesDays === null || !Number.isInteger(salesDays) || salesDays < 1 || salesDays > 366) throw new UserError("Продажи: укажите целое число дней от 1 до 366");
+    const value: Norms & { salesDays: number } = { store: read("store", "Склады"), buy: read("buy", "Закупка"), salesDays };
     const changes: Changes = {};
     const cmp = (label: string, a: number, b: number) => {
       if (a !== b) changes[label] = [a, b];
@@ -79,9 +60,16 @@ export async function saveNormsAction(_: ActionResult, fd: FormData): Promise<Ac
     cmp("Склады: довозить до, нед.", before.store.target, value.store.target);
     cmp("Закупка: если меньше, нед.", before.buy.min, value.buy.min);
     cmp("Закупка: закупать до, нед.", before.buy.target, value.buy.target);
+    cmp("Продажи за, дней", daysBefore, salesDays);
     if (!Object.keys(changes).length) return { ok: "Изменений нет" };
     await db.insert(schema.settings).values({ key: NORMS_KEY, value }).onConflictDoUpdate({ target: schema.settings.key, set: { value } });
     await logActivity(db, { userId: u.id, action: "update", entityType: "stock", entityId: "norms", summary: "Изменены общие нормы остатков", changes });
+    // другой период продаж — другой средний расход: сразу забираем продажи из СРМ заново
+    if (salesDays !== daysBefore && stockApiConfig()) {
+      const err = await refreshStock(u.id).then(() => null, (e) => (e instanceof StockApiError ? e.message : "не удалось обновить"));
+      revalidatePath("/stock", "layout");
+      if (err) return { ok: `Сохранено. Продажи из СРМ пересчитаются при следующем обновлении: ${err}` };
+    }
     revalidatePath("/stock", "layout");
     return { ok: "Сохранено, заявки пересчитаны" };
   });

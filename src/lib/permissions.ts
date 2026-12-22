@@ -21,7 +21,7 @@ export const PERMS = {
   deleteRecords: "records.delete",
   settingsEdit: "settings.edit",
   stockView: "stock.view", // модуль «Остатки»: смотреть остатки и заявки
-  stockEdit: "stock.edit", // модуль «Остатки»: загружать отчёт, менять нормы и склады, накладные с данными получателей
+  stockEdit: "stock.edit", // модуль «Остатки»: менять нормы и склады, накладные с данными получателей
 } as const;
 
 export type Perm = (typeof PERMS)[keyof typeof PERMS];
@@ -45,7 +45,7 @@ export const PERM_LABELS: Record<Perm, string> = {
   "records.delete": "Удалять записи",
   "settings.edit": "Менять настройки",
   "stock.view": "Модуль «Остатки»: смотреть остатки и заявки",
-  "stock.edit": "Модуль «Остатки»: загружать отчёт, менять нормы, делать накладные",
+  "stock.edit": "Модуль «Остатки»: менять нормы, делать накладные",
 };
 
 const ALL = Object.values(PERMS) as Perm[];

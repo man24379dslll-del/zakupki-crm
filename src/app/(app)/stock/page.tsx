@@ -1,49 +1,74 @@
 import Link from "next/link";
 import { requirePagePerm } from "@/lib/auth";
-import { can, PERMS } from "@/lib/permissions";
+import { PERMS } from "@/lib/permissions";
 import { fmtQty } from "@/lib/format";
-import { loadStock, type StockData } from "@/lib/services/stock";
+import { loadStock, refreshStatus, type StockData } from "@/lib/services/stock";
 import { have, pickNorm, weeksLeft } from "@/lib/stock/calc";
 import { ActionForm, SubmitButton } from "@/components/client";
-import { Card, PageHeader, Stat, Table, Tabs, Td, Th } from "@/components/ui";
+import { Alert, Card, Empty, PageHeader, Stat, Table, Tabs, Td, Th } from "@/components/ui";
 import { qp, type SP } from "@/components/list";
-import { uploadStockAction } from "./actions";
+import { refreshStockAction } from "./actions";
 import { reportInfo, TestBadge, Weeks } from "./parts";
 
 export const metadata = { title: "Остатки" };
 
-function Upload() {
-  return (
-    <Card title="Загрузить отчёт из СРМ" className="mb-4">
-      <ActionForm action={uploadStockAction} resetOnOk className="text-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <input type="file" name="file" required accept=".xlsx" aria-label="Файл отчёта" className="max-w-full text-sm" />
-          <SubmitButton size="sm">Загрузить и посчитать</SubmitButton>
-          <span className="text-xs text-slate-500">«Склад – конструктор» сразу по всем складам, детализация «Склады» → «Складские товары»</span>
-        </div>
-      </ActionForm>
-    </Card>
-  );
+/** Откуда данные: подключение к СРМ, ошибка последнего обновления */
+function Source({ hasData }: { hasData: boolean }) {
+  const st = refreshStatus();
+  if (!st.configured)
+    return (
+      <div className="mb-4">
+        <Alert>
+          Подключение к СРМ не настроено: на сервере не задан ключ доступа. {hasData ? "Показаны последние полученные данные." : "Пока данных нет."} Ключ выдаёт администратор СРМ, вписывается в настройки сервера (переменная STOCK_MCP_TOKEN).
+        </Alert>
+      </div>
+    );
+  if (st.error)
+    return (
+      <div className="mb-4">
+        <Alert tone="red">
+          Не удалось обновить остатки из СРМ: {st.error}. {hasData ? "Показаны последние полученные данные." : ""} Программа попробует снова через несколько минут.
+        </Alert>
+      </div>
+    );
+  return null;
 }
 
 export default async function StockPage({ searchParams }: { searchParams: Promise<SP> }) {
-  const u = await requirePagePerm(PERMS.stockView);
+  await requirePagePerm(PERMS.stockView);
   const sp = await searchParams;
   const d = await loadStock();
-  const edit = can(u, PERMS.stockEdit);
   const title = (
     <>
       Остатки
       <TestBadge />
     </>
   );
-  // одно место в дереве для формы: после первой загрузки сообщение «Загружено» не пропадает
   const tab = qp(sp, "tab") === "products" ? "products" : "warehouses";
   return (
     <>
-      <PageHeader help="stock" title={title} subtitle={d ? reportInfo(d) : edit ? "Загрузите отчёт — программа разберёт склады, посчитает запас и составит заявки" : "Отчёт ещё не загружен"} />
-      {edit && <Upload />}
-      {d && <Overview d={d} tab={tab} />}
+      <PageHeader
+        help="stock"
+        title={title}
+        subtitle={d ? reportInfo(d) : "Остатки, товар в пути и продажи берутся из СРМ сами"}
+        actions={
+          refreshStatus().configured && (
+            <ActionForm action={refreshStockAction} className="flex flex-col items-end text-sm">
+              <SubmitButton size="sm" variant="secondary">
+                ↻ Обновить из СРМ
+              </SubmitButton>
+            </ActionForm>
+          )
+        }
+      />
+      <Source hasData={!!d} />
+      {d ? (
+        <Overview d={d} tab={tab} />
+      ) : (
+        <Card>
+          <Empty>Данных из СРМ пока нет.</Empty>
+        </Card>
+      )}
     </>
   );
 }
@@ -103,12 +128,11 @@ const LowCell = ({ v }: { v?: { low: number; empty: number } }) => (
 );
 
 function ByWarehouse({ d, low }: { d: StockData; low: Low }) {
-  const tot = new Map<string, { qty: number; transit: number; packed: number; avg: number }>();
+  const tot = new Map<string, { qty: number; transit: number; avg: number }>();
   for (const r of d.rows) {
-    const t = tot.get(r.warehouseId) ?? { qty: 0, transit: 0, packed: 0, avg: 0 };
+    const t = tot.get(r.warehouseId) ?? { qty: 0, transit: 0, avg: 0 };
     t.qty += r.qty;
     t.transit += r.inTransit;
-    t.packed += r.packed;
     t.avg += r.avgDaily;
     tot.set(r.warehouseId, t);
   }
@@ -126,7 +150,6 @@ function ByWarehouse({ d, low }: { d: StockData; low: Low }) {
           <Th>Склад</Th>
           <Th right>Остаток, шт.</Th>
           <Th right>Едет</Th>
-          <Th right>Упаковано</Th>
           <Th right>Расход в неделю</Th>
           <Th right>Товаров ниже нормы</Th>
         </tr>
@@ -134,7 +157,7 @@ function ByWarehouse({ d, low }: { d: StockData; low: Low }) {
       {groups.map((g) => (
         <tbody key={g.title}>
           <tr>
-            <td colSpan={6} className="border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 text-xs font-semibold text-slate-600">
+            <td colSpan={5} className="border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 text-xs font-semibold text-slate-600">
               {g.title}
             </td>
           </tr>
@@ -149,7 +172,6 @@ function ByWarehouse({ d, low }: { d: StockData; low: Low }) {
                 </Td>
                 <Td right>{fmtQty(t?.qty ?? 0)}</Td>
                 <Td right>{t?.transit ? fmtQty(t.transit) : "—"}</Td>
-                <Td right>{t?.packed ? fmtQty(t.packed) : "—"}</Td>
                 <Td right>{t?.avg ? fmtQty(Math.round(t.avg * 7)) : "—"}</Td>
                 {w.kind === "RC" ? <Td right>—</Td> : <LowCell v={low.get(w.id)} />}
               </tr>

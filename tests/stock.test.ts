@@ -5,7 +5,7 @@ import { allocate, buildPlan, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type
 import ExcelJS from "exceljs";
 import { byName, guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
 import { boxCount, contactName, invoiceXlsx, longDate, parseInvoiceTemplate } from "../src/lib/stock/invoice";
-import { parseReport, ReportError } from "../src/lib/stock/report";
+import { buildStock } from "../src/lib/stock/api";
 
 const N = { min: 2, target: 3 };
 const wh = (id: string, kind: CalcWarehouse["kind"], parentId: string | null = null): CalcWarehouse => ({ id, name: id, kind, parentId, min: null, target: null });
@@ -67,8 +67,30 @@ test("склады и коробки узнаются по названию", ()
   assert.equal(guessBox("Нет такого товара"), null);
 });
 
-test("чужой файл — понятная ошибка", async () => {
-  await assert.rejects(parseReport(Buffer.from("не excel")), ReportError);
+test("данные из СРМ: остаток, в пути — получателю, продажи = списано по заказам − возвраты, транзитный склад не в счёт", () => {
+  const r = buildStock(
+    [
+      { name_store: "(FG)Склад РЦ Москва", name_product_stock: "Адмирал", balance: 500 },
+      { name_store: "(FG)Склад фасовки Калуга", name_product_stock: "Адмирал", balance: "12" },
+      { name_store: "(FG)Склад фасовки Калуга", name_product_stock: "Адмирал ", balance: 3 },
+      { name_store: "Транзитный склад для перемещения", name_product_stock: "Адмирал", balance: 40 },
+    ],
+    [{ name_store_to: "(FG)Склад фасовки Калуга", products: [{ name_product_stock: "Адмирал", quantity: 90 }, { name_product_stock: "Лимозор", quantity: 54 }] }],
+    [
+      { name_store: "(FG)Склад фасовки Калуга", name_product_stock: "Адмирал", id_type_doc: "complect", income: 0, outcome: 30 },
+      { name_store: "(FG)Склад фасовки Калуга", name_product_stock: "Адмирал", id_type_doc: "sales", income: 0, outcome: 2 },
+      { name_store: "(FG)Склад фасовки Калуга", name_product_stock: "Адмирал", id_type_doc: "return", income: 4, outcome: 0 },
+      { name_store: "(FG)Склад фасовки Калуга", name_product_stock: "Адмирал", id_type_doc: "loses", income: 0, outcome: 100 },
+      { name_store: "(FG)Склад фасовки Тула", name_product_stock: "Адмирал", id_type_doc: "return", income: 5, outcome: 0 },
+    ],
+    14,
+  );
+  assert.equal(r.salesDays, 14);
+  assert.deepEqual(r.warehouses.map((w) => w.name), ["(FG)Склад РЦ Москва", "(FG)Склад фасовки Калуга", "(FG)Склад фасовки Тула"]);
+  const k = r.warehouses[1].items;
+  assert.deepEqual(k.find((i) => i.name === "Адмирал"), { name: "Адмирал", qty: 15, inTransit: 90, avgDaily: 2 }, "списание (не по заказу) — не продажа");
+  assert.deepEqual(k.find((i) => i.name === "Лимозор"), { name: "Лимозор", qty: 0, inTransit: 54, avgDaily: 0 });
+  assert.equal(r.warehouses[2].items[0].avgDaily, 0, "вернули больше, чем продали, — не минус");
 });
 
 test("накладная: коробки, дата, имя получателя", async () => {
@@ -94,14 +116,4 @@ test("шаблон накладной читается целиком", { skip: 
   assert.equal(t.contacts.length, 29);
   assert.equal(t.goods.length, 104);
   assert.equal(byName(t.goods.map((g) => [g.name, g.box] as const), "AlfaPlay 60 капс."), 108);
-});
-
-const FILE = process.env.TEST_STOCK_XLSX;
-test("отчёт из СРМ читается целиком", { skip: !FILE || !existsSync(FILE) }, async () => {
-  const r = await parseReport(readFileSync(FILE!));
-  assert.equal(r.warehouses.length, 58);
-  assert.equal(r.salesDays, 7);
-  const sum = r.warehouses.flatMap((w) => w.items).reduce((a, i) => a + i.qty, 0);
-  assert.equal(sum, r.total);
-  assert.equal(r.warehouses.flatMap((w) => w.items).length, 3838);
 });

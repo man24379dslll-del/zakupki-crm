@@ -523,7 +523,7 @@ export const stockProducts = pgTable("stock_products", {
   createdAt: created(),
 });
 
-/// один загруженный отчёт; источник — файл, позже — API
+/// один снимок остатков: из СРМ по API (старые — из файла Excel)
 export const stockSnapshots = pgTable("stock_snapshots", {
   id: id(),
   source: text("source").$type<"file" | "api">().notNull().default("file"),

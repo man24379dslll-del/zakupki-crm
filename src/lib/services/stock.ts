@@ -1,12 +1,13 @@
 import "server-only";
 import { cache } from "react";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { logActivity } from "@/lib/audit";
 import { normKey } from "@/lib/normalize";
 import { buildPlan, DEFAULT_NORMS, type CalcRow, type Norms } from "@/lib/stock/calc";
+import { today } from "@/lib/format";
+import { DEFAULT_API_URL, fetchStock, isTransitStore, StockApiError, type StockReport } from "@/lib/stock/api";
 import { FAKE_STOCK, guessBox, guessWarehouse, warehouseShort } from "@/lib/stock/refs";
-import type { StockReport } from "@/lib/stock/report";
 import { ITEM_STATS } from "./orders";
 
 export const NORMS_KEY = "stockNorms";
@@ -17,18 +18,26 @@ export async function loadNorms(): Promise<Norms> {
   return { store: { ...DEFAULT_NORMS.store, ...v.store }, buy: { ...DEFAULT_NORMS.buy, ...v.buy } };
 }
 
+/** За сколько дней брать продажи для среднего расхода; хранится рядом с нормами */
+export const DEFAULT_SALES_DAYS = 14;
+export async function loadSalesDays(): Promise<number> {
+  const [r] = await db.select().from(schema.settings).where(eq(schema.settings.key, NORMS_KEY));
+  const v = Number((r?.value as { salesDays?: number } | undefined)?.salesDays);
+  return Number.isInteger(v) && v >= 1 && v <= 366 ? v : DEFAULT_SALES_DAYS;
+}
+
 /**
- * Сохраняет отчёт об остатках. Источник не важен: сейчас файл, позже — API.
- * Новые склады и товары заводятся сами: ХАБ, количество в коробке и связь с «Закупками» подставляются по названию.
+ * Сохраняет остатки, полученные из СРМ. Новые склады и товары заводятся сами: ХАБ, количество в коробке и связь с «Закупками» подставляются по названию.
+ * Строки хранятся только у последних снимков: старые занимают место и не нужны (сами снимки остаются — на них ссылаются накладные).
  */
-export async function ingestReport(report: StockReport, meta: { source: "file" | "api"; fileName: string | null; userId: string | null }) {
+export async function ingestReport(report: StockReport, meta: { userId: string | null }) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('stock_ingest'))`);
     const names = new Map(report.warehouses.map((w) => [normKey(w.name), w.name]));
     const newW = names.size
       ? await tx
           .insert(schema.stockWarehouses)
-          .values([...names].map(([key, name]) => ({ key, name, shortName: warehouseShort(name), kind: guessWarehouse(name).kind })))
+          .values([...names].map(([key, name]) => ({ key, name, shortName: warehouseShort(name), kind: guessWarehouse(name).kind, isIgnored: isTransitStore(name) })))
           .onConflictDoNothing()
           .returning()
       : [];
@@ -60,35 +69,79 @@ export async function ingestReport(report: StockReport, meta: { source: "file" |
     }
     const pId = new Map((await tx.select({ id: schema.stockProducts.id, key: schema.stockProducts.key }).from(schema.stockProducts)).map((p) => [p.key, p.id]));
 
-    const [snap] = await tx.insert(schema.stockSnapshots).values({ source: meta.source, fileName: meta.fileName, salesDays: report.salesDays, createdById: meta.userId }).returning();
+    const [snap] = await tx.insert(schema.stockSnapshots).values({ source: "api", fileName: null, salesDays: report.salesDays, createdById: meta.userId }).returning();
     const rows = new Map<string, typeof schema.stockRows.$inferInsert>();
     for (const w of report.warehouses)
       for (const i of w.items) {
         const warehouseId = wId.get(normKey(w.name))!;
         const productId = pId.get(normKey(i.name))!;
         rows.set(`${warehouseId}|${productId}`, {
-          snapshotId: snap.id, warehouseId, productId, qty: String(i.qty), inTransit: String(i.inTransit), packed: String(i.packed),
-          returns: String(i.returns), returnsForecast: String(i.returnsForecast), avgDaily: i.avgDaily.toFixed(4),
+          snapshotId: snap.id, warehouseId, productId, qty: String(i.qty), inTransit: String(i.inTransit), avgDaily: i.avgDaily.toFixed(4),
         });
       }
     const list = [...rows.values()];
     for (let i = 0; i < list.length; i += 2000) await tx.insert(schema.stockRows).values(list.slice(i, i + 2000));
-    await logActivity(tx, { userId: meta.userId, action: "import", entityType: "stock", entityId: snap.id, summary: `Загружен отчёт об остатках${meta.fileName ? ` «${meta.fileName}»` : ""}: складов ${report.warehouses.length}, товаров ${items.size}` });
+    const keep = (await tx.select({ id: schema.stockSnapshots.id }).from(schema.stockSnapshots).orderBy(desc(schema.stockSnapshots.createdAt)).limit(3)).map((s) => s.id);
+    await tx.delete(schema.stockRows).where(notInArray(schema.stockRows.snapshotId, keep));
+    // автообновление раз в час журнал не засоряет: пишем только обновление, запущенное сотрудником
+    if (meta.userId) await logActivity(tx, { userId: meta.userId, action: "import", entityType: "stock", entityId: snap.id, summary: `Обновлены остатки из СРМ: складов ${report.warehouses.length}, товаров ${items.size}` });
     return { id: snap.id, warehouses: report.warehouses.length, products: items.size, newWarehouses: newW.length, newProducts: fresh.length, ignored: fresh.filter(([, p]) => p.fake).length };
   });
 }
 
 const n = (v: string | null) => (v === null ? null : Number(v));
 
-/** Последний отчёт и всё, что по нему посчитано. Итоги не хранятся — считаются при каждом открытии */
+/** Подключение к СРМ: ключ задаётся переменной сервера, в базе и коде его нет */
+export function stockApiConfig() {
+  const token = (process.env.STOCK_MCP_TOKEN ?? "").trim();
+  return token ? { url: (process.env.STOCK_MCP_URL ?? "").trim() || DEFAULT_API_URL, token } : null;
+}
+/** Данные старше этого обновляются сами, когда кто-то открывает «Остатки» */
+export const STALE_MS = 60 * 60 * 1000;
+
+// одно обновление за раз на весь сервер; состояние — в globalThis, чтобы страницы и действия видели одно и то же
+type RefreshState = { running: Promise<unknown> | null; error: string | null; errorAt: Date | null };
+const state: RefreshState = ((globalThis as { __stockRefresh?: RefreshState }).__stockRefresh ??= { running: null, error: null, errorAt: null });
+export const refreshStatus = () => ({ configured: !!stockApiConfig(), running: !!state.running, error: state.error, errorAt: state.errorAt });
+
+/** Забрать остатки из СРМ и пересчитать заявки. userId — кто нажал кнопку; null — автообновление */
+export function refreshStock(userId: string | null) {
+  const cfg = stockApiConfig();
+  if (!cfg) return Promise.reject(new StockApiError("Подключение к СРМ не настроено: на сервере не задан ключ доступа STOCK_MCP_TOKEN"));
+  state.running ??= (async () => {
+    try {
+      const r = await ingestReport(await fetchStock(cfg, await loadSalesDays(), today()), { userId });
+      state.error = null;
+      return r;
+    } catch (e) {
+      state.error = e instanceof StockApiError ? e.message : "Не удалось обновить остатки из СРМ";
+      state.errorAt = new Date();
+      if (!(e instanceof StockApiError)) console.error("[stock] обновление из СРМ:", e);
+      throw e;
+    } finally {
+      state.running = null;
+    }
+  })();
+  return state.running as Promise<Awaited<ReturnType<typeof ingestReport>>>;
+}
+
+/** Последние данные из СРМ и всё, что по нему посчитано. Итоги не хранятся — считаются при каждом открытии */
 export const loadStock = cache(async () => {
-  const [snapshot] = await db
-    .select({ id: schema.stockSnapshots.id, createdAt: schema.stockSnapshots.createdAt, fileName: schema.stockSnapshots.fileName, salesDays: schema.stockSnapshots.salesDays, by: schema.users.name })
-    .from(schema.stockSnapshots)
-    .leftJoin(schema.users, eq(schema.users.id, schema.stockSnapshots.createdById))
-    .where(isNull(schema.stockSnapshots.deletedAt))
-    .orderBy(desc(schema.stockSnapshots.createdAt))
-    .limit(1);
+  const last = () =>
+    db
+      .select({ id: schema.stockSnapshots.id, createdAt: schema.stockSnapshots.createdAt, source: schema.stockSnapshots.source, fileName: schema.stockSnapshots.fileName, salesDays: schema.stockSnapshots.salesDays, by: schema.users.name })
+      .from(schema.stockSnapshots)
+      .leftJoin(schema.users, eq(schema.users.id, schema.stockSnapshots.createdById))
+      .where(isNull(schema.stockSnapshots.deletedAt))
+      .orderBy(desc(schema.stockSnapshots.createdAt))
+      .limit(1);
+  let [snapshot] = await last();
+  // данных нет — ждём первую загрузку; устарели — обновляем в фоне, а пока показываем то, что есть
+  if (stockApiConfig() && (!snapshot || Date.now() - snapshot.createdAt.getTime() > STALE_MS) && !(state.errorAt && Date.now() - state.errorAt.getTime() < 5 * 60 * 1000)) {
+    const job = refreshStock(null);
+    if (snapshot) job.catch(() => {});
+    else [snapshot] = await job.then(last, () => []);
+  }
   if (!snapshot) return null;
   const [allWarehouses, allProducts, raw, norms, orderedRes] = await Promise.all([
     db.select().from(schema.stockWarehouses).orderBy(schema.stockWarehouses.shortName),
@@ -109,9 +162,9 @@ export const loadStock = cache(async () => {
   const products = allProducts.filter((p) => !p.isIgnored).map((p) => ({ id: p.id, name: p.name, boxQty: p.boxQty, min: n(p.minWeeks), target: n(p.targetWeeks), ordered: p.productId ? (ordered.get(p.productId) ?? 0) : 0, linked: !!p.productId }));
   const okW = new Set(warehouses.map((w) => w.id));
   const okP = new Set(products.map((p) => p.id));
-  const rows: (CalcRow & { packed: number })[] = raw
+  const rows: CalcRow[] = raw
     .filter((r) => okW.has(r.warehouseId) && okP.has(r.productId))
-    .map((r) => ({ warehouseId: r.warehouseId, productId: r.productId, qty: Number(r.qty), inTransit: Number(r.inTransit), packed: Number(r.packed), avgDaily: Number(r.avgDaily) }));
+    .map((r) => ({ warehouseId: r.warehouseId, productId: r.productId, qty: Number(r.qty), inTransit: Number(r.inTransit), avgDaily: Number(r.avgDaily) }));
   return { snapshot, warehouses, products, rows, norms, plan: buildPlan(rows, warehouses, products, norms) };
 });
 export type StockData = NonNullable<Awaited<ReturnType<typeof loadStock>>>;

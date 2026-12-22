@@ -45,7 +45,6 @@ export default async function StockWarehousePage({ params }: { params: Promise<{
               <Th>Товар</Th>
               <Th right>Остаток</Th>
               <Th right>Едет</Th>
-              <Th right>Упаковано</Th>
               {!isRc && (
                 <>
                   <Th right>Расход в день</Th>
@@ -69,7 +68,6 @@ export default async function StockWarehousePage({ params }: { params: Promise<{
                     {fmtQty(r.qty)}
                   </Td>
                   <Td right>{r.inTransit ? fmtQty(r.inTransit) : "—"}</Td>
-                  <Td right>{r.packed ? fmtQty(r.packed) : "—"}</Td>
                   {!isRc && (
                     <>
                       <Td right>{r.avgDaily ? r.avgDaily.toLocaleString("ru-RU", { maximumFractionDigits: 1 }) : "—"}</Td>
