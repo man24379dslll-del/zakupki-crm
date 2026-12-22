@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { fmtQty, today } from "@/lib/format";
 import { shiftDate } from "@/lib/stock/api";
-import { MOVE_LABEL, MOVE_METRICS, type Matrix, type MoveMetric, type Tone } from "@/lib/stock/matrix";
+import { HIDDEN_GROUP, MOVE_LABEL, MOVE_METRICS, type Matrix, type MoveMetric, type Tone } from "@/lib/stock/matrix";
 import { viewQuery, viewTitle, withView, type StockView } from "@/lib/stock/view";
 import { Alert, btnClass, cn, Input, Table, Td, Th } from "@/components/ui";
 
@@ -77,6 +77,7 @@ export function Legend() {
 export function MatrixView({ m, view, q, metric, excel }: { m: Matrix; view: StockView; q: string; metric?: MoveMetric; excel: string }) {
   const cols = m.groups.flatMap((g) => g.cols);
   const first = new Set(m.groups.map((g) => g.cols[0].id));
+  const hiddenCols = new Set(m.groups.find((g) => g.title === HIDDEN_GROUP)?.cols.map((c) => c.id));
   const head = "border-b border-slate-200 bg-slate-50 px-2 py-1.5 font-semibold text-slate-600";
   const sticky = "sticky left-0 z-10 border-r border-slate-200";
   return (
@@ -139,22 +140,37 @@ export function MatrixView({ m, view, q, metric, excel }: { m: Matrix; view: Sto
               <tr>
                 {cols.map((w) => (
                   <th key={w.id} className={cn(head, "whitespace-nowrap text-right font-medium", first.has(w.id) && "border-l")}>
-                    <Link href={withView(`/stock/w/${w.id}`, view)} className="hover:text-brand-700 hover:underline">
-                      {w.kind === "HUB" ? `ХАБ ${w.name}` : w.name}
-                    </Link>
+                    {hiddenCols.has(w.id) ? (
+                      <span title="Не учитывается в заявках">{w.name}</span>
+                    ) : (
+                      <Link href={withView(`/stock/w/${w.id}`, view)} className="hover:text-brand-700 hover:underline">
+                        {w.kind === "HUB" ? `ХАБ ${w.name}` : w.name}
+                      </Link>
+                    )}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {m.rows.map((r) => (
-                <tr key={r.productId} className="group">
+              {m.rows.map((r, i) => [
+                r.ignored && (i === 0 || !m.rows[i - 1].ignored) && (
+                  <tr key="ignored">
+                    <td colSpan={cols.length + 2} className="border-b border-slate-200 bg-slate-50 px-2 py-1.5 font-semibold text-slate-600">
+                      <span className="sticky left-2">Не учитываются в заявках: газеты, каталоги, купоны</span>
+                    </td>
+                  </tr>
+                ),
+                <tr key={r.productId} className={cn("group", r.ignored && "text-slate-400")}>
                   <td className={cn(sticky, "border-b border-slate-100 bg-white px-2 py-1 group-hover:bg-slate-50")}>
-                    <Link href={withView(`/stock/p/${r.productId}`, view)} className="text-brand-700 hover:underline">
-                      {r.name}
-                    </Link>
+                    {r.ignored ? (
+                      <span className="text-slate-500">{r.name}</span>
+                    ) : (
+                      <Link href={withView(`/stock/p/${r.productId}`, view)} className="text-brand-700 hover:underline">
+                        {r.name}
+                      </Link>
+                    )}
                   </td>
-                  <td className="border-b border-slate-100 px-2 py-1 text-right font-semibold text-slate-900 group-hover:bg-slate-50">{fmtQty(r.total)}</td>
+                  <td className={cn("border-b border-slate-100 px-2 py-1 text-right font-semibold group-hover:bg-slate-50", !r.ignored && "text-slate-900")}>{fmtQty(r.total)}</td>
                   {r.cells.map((c, j) => (
                     <td
                       key={cols[j].id}
@@ -168,8 +184,8 @@ export function MatrixView({ m, view, q, metric, excel }: { m: Matrix; view: Sto
                       {c ? fmtQty(c.v) : ""}
                     </td>
                   ))}
-                </tr>
-              ))}
+                </tr>,
+              ])}
             </tbody>
           </table>
         </div>

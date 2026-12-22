@@ -69,7 +69,7 @@ test("склады и коробки узнаются по названию", ()
   assert.equal(guessBox("Нет такого товара"), null);
 });
 
-test("данные из СРМ: остаток, в пути — получателю, продажи = списано по заказам − возвраты, транзитный склад не в счёт", () => {
+test("данные из СРМ: остаток, в пути — получателю, продажи = списано по заказам − возвраты, транзитный склад — как есть", () => {
   const r = buildStock(
     [
       { name_store: "(FG)Склад РЦ Москва", name_product_stock: "Адмирал", balance: 500 },
@@ -88,11 +88,12 @@ test("данные из СРМ: остаток, в пути — получате
     14,
   );
   assert.equal(r.salesDays, 14);
-  assert.deepEqual(r.warehouses.map((w) => w.name), ["(FG)Склад РЦ Москва", "(FG)Склад фасовки Калуга", "(FG)Склад фасовки Тула"]);
+  assert.deepEqual(r.warehouses.map((w) => w.name), ["(FG)Склад РЦ Москва", "(FG)Склад фасовки Калуга", "Транзитный склад для перемещения", "(FG)Склад фасовки Тула"]);
+  assert.equal(r.warehouses[2].items[0].qty, 40, "транзитный склад приходит как есть: в заявки он не попадает — его склад помечен «не учитывать»");
   const k = r.warehouses[1].items;
   assert.deepEqual(k.find((i) => i.name === "Адмирал"), { name: "Адмирал", qty: 15, inTransit: 90, avgDaily: 2 }, "списание (не по заказу) — не продажа");
   assert.deepEqual(k.find((i) => i.name === "Лимозор"), { name: "Лимозор", qty: 0, inTransit: 54, avgDaily: 0 });
-  assert.equal(r.warehouses[2].items[0].avgDaily, 0, "вернули больше, чем продали, — не минус");
+  assert.equal(r.warehouses[3].items[0].avgDaily, 0, "вернули больше, чем продали, — не минус");
 });
 
 test("накладная: коробки, дата, имя получателя", async () => {
@@ -148,7 +149,7 @@ test("движение за период: столбцы по типам опе�
       { name_store: S, name_product_stock: "Адмирал", id_type_doc: "align", income: 0, outcome: 5 },
     ],
   );
-  assert.equal(r.warehouses.length, 1, "транзитный склад не в счёт");
+  assert.equal(r.warehouses.length, 2, "транзитный склад тоже приходит — для таблицы");
   assert.deepEqual(r.warehouses[0].items[0], { name: "Адмирал", start: 100, income: 60, returned: 4, sold: 30, movedOut: 10, written: 2, other: -5, end: 117 });
 });
 
@@ -183,4 +184,22 @@ test("таблица «товары × склады»: столбцы по ХА�
   assert.equal(stockMatrix({ warehouses, products, norms: { store: { min: 2, target: 3 }, buy: { min: 4, target: 8 } }, rows: [{ warehouseId: "s2", productId: "b", qty: 3, inTransit: 0, avgDaily: 0 }] }, "альф").rows.length, 0, "поиск по названию");
   const mv = moveMatrix({ warehouses, products, rows: [{ warehouseId: "s1", productId: "b", start: 0, income: 5, returned: 0, sold: 2, movedOut: 0, written: 0, other: 0, end: 3 }] }, "sold");
   assert.deepEqual(mv.rows[0].cells, [null, null, { v: 2, tone: null }, null]);
+
+  // не учитываются (транзитный склад, газеты) — в конце, без цвета
+  const tr = { id: "t", name: "Транзит", kind: "STORE" as const, parentId: null, min: null, target: null };
+  const paper = { id: "g", name: "Газета", min: null, target: null };
+  const h = stockMatrix(
+    {
+      warehouses,
+      products,
+      norms: { store: { min: 2, target: 3 }, buy: { min: 4, target: 8 } },
+      rows: [{ warehouseId: "s2", productId: "a", qty: 1, inTransit: 0, avgDaily: 1 }],
+      hidden: { warehouses: [tr], products: [paper], rows: [{ warehouseId: "t", productId: "a", qty: 40, inTransit: 0, avgDaily: 0 }, { warehouseId: "s2", productId: "g", qty: 1000000, inTransit: 0, avgDaily: 5 }] },
+    },
+    "",
+  );
+  assert.deepEqual(h.groups.map((g) => g.title), ["Центральный склад", "ХАБ Москва-ХАБ", "Напрямую с РЦ", "Не учитываются"]);
+  assert.deepEqual(h.rows.map((r) => [r.name, r.ignored, r.total]), [["Альфа", false, 41], ["Газета", true, 1000000]]);
+  assert.deepEqual(h.rows[0].cells.at(-1), { v: 40, tone: null });
+  assert.deepEqual(h.rows[1].cells[3], { v: 1000000, tone: null }, "газета без цвета, даже с продажами");
 });

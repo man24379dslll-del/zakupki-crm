@@ -155,9 +155,14 @@ const loadRefs = cache(async () => {
   const ordered = new Map((orderedRes.rows as { product_id: string; qty: string }[]).map((r) => [r.product_id, Number(r.qty)]));
   const warehouses = allWarehouses.filter((w) => !w.isIgnored).map((w) => ({ id: w.id, name: w.shortName, kind: w.kind, parentId: w.parentId, min: n(w.minWeeks), target: n(w.targetWeeks) }));
   const products = allProducts.filter((p) => !p.isIgnored).map((p) => ({ id: p.id, name: p.name, boxQty: p.boxQty, min: n(p.minWeeks), target: n(p.targetWeeks), ordered: p.productId ? (ordered.get(p.productId) ?? 0) : 0, linked: !!p.productId }));
+  // не учитываются (транзитный склад, газеты и купоны) — только для таблицы «товары × склады»
+  const hidden = {
+    warehouses: allWarehouses.filter((w) => w.isIgnored).map((w) => ({ id: w.id, name: w.shortName, kind: w.kind, parentId: w.parentId, min: null, target: null })),
+    products: allProducts.filter((p) => p.isIgnored).map((p) => ({ id: p.id, name: p.name, min: null, target: null })),
+  };
   const wByKey = new Map(allWarehouses.map((w) => [w.key, w.id]));
   const pByKey = new Map(allProducts.map((p) => [p.key, p.id]));
-  return { warehouses, products, norms, wByKey, pByKey };
+  return { warehouses, products, norms, wByKey, pByKey, hidden };
 });
 type Refs = Awaited<ReturnType<typeof loadRefs>>;
 
@@ -166,7 +171,8 @@ function assemble(snapshot: SnapshotInfo, refs: Refs, raw: RawRow[]) {
   const okW = new Set(warehouses.map((w) => w.id));
   const okP = new Set(products.map((p) => p.id));
   const rows: CalcRow[] = raw.filter((r) => okW.has(r.warehouseId) && okP.has(r.productId));
-  return { snapshot, warehouses, products, rows, norms, plan: buildPlan(rows, warehouses, products, norms) };
+  const hidden = { ...refs.hidden, rows: raw.filter((r) => !(okW.has(r.warehouseId) && okP.has(r.productId))) };
+  return { snapshot, warehouses, products, rows, norms, hidden, plan: buildPlan(rows, warehouses, products, norms) };
 }
 
 /** Последние данные из СРМ и всё, что по ним посчитано. Итоги не хранятся — считаются при каждом открытии */
@@ -233,13 +239,16 @@ export async function loadMovement(from: string, to: string) {
   const report = await remember(`move|${from}|${to}`, () => fetchMovement(cfg, from, to, today()));
   const okW = new Set(refs.warehouses.map((w) => w.id));
   const okP = new Set(refs.products.map((p) => p.id));
-  const rows: ({ warehouseId: string; productId: string } & Omit<MoveItem, "name">)[] = [];
+  type Row = { warehouseId: string; productId: string } & Omit<MoveItem, "name">;
+  const rows: Row[] = [];
+  const hiddenRows: Row[] = [];
   for (const w of report.warehouses)
     for (const { name, ...v } of w.items) {
       const k = ids(refs, w.name, name);
-      if (k.warehouseId && k.productId && okW.has(k.warehouseId) && okP.has(k.productId) && Object.values(v).some((x) => x)) rows.push({ warehouseId: k.warehouseId, productId: k.productId, ...v });
+      if (!k.warehouseId || !k.productId || !Object.values(v).some((x) => x)) continue;
+      (okW.has(k.warehouseId) && okP.has(k.productId) ? rows : hiddenRows).push({ warehouseId: k.warehouseId, productId: k.productId, ...v });
     }
-  return { from, to, warehouses: refs.warehouses, products: refs.products, rows };
+  return { from, to, warehouses: refs.warehouses, products: refs.products, rows, hidden: { ...refs.hidden, rows: hiddenRows } };
 }
 export type Movement = Awaited<ReturnType<typeof loadMovement>>;
 

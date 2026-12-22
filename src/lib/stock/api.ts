@@ -9,7 +9,7 @@ export const DEFAULT_API_URL = "https://reports5.apifito.net/api/private/mcp_sto
 /** продажи = списано по заказам и мелкие продажи минус возвращённое курьером */
 export const SALE_TYPES = ["complect", "sales"];
 export const RETURN_TYPES = ["return"];
-/** через этот склад товар только едет — в остатки и заявки он не входит */
+/** через этот склад товар только едет: заводится с пометкой «не учитывать», в заявки не входит, виден только в таблице */
 export const isTransitStore = (name: string) => /транзит/i.test(name);
 
 /** Остатки по складам в общем виде: из них считаются заявки */
@@ -45,7 +45,6 @@ export interface ApiMove {
 export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], moves: ApiMove[], days: number): StockReport {
   const stores = new Map<string, { name: string; items: Map<string, StockItem> }>();
   const item = (store: string, product: string) => {
-    if (isTransitStore(store)) return null;
     const s = stores.get(normKey(store)) ?? stores.set(normKey(store), { name: store.trim(), items: new Map() }).get(normKey(store))!;
     const k = normKey(product);
     return (
@@ -190,7 +189,6 @@ const KIND = new Map<string, MoveKey>(Object.entries(MOVE_TYPES).flatMap(([k, li
 export function buildMovement(start: ApiBalance[], end: ApiBalance[], moves: ApiMove[]): MovementReport {
   const stores = new Map<string, { name: string; items: Map<string, MoveItem> }>();
   const item = (store: string, product: string) => {
-    if (isTransitStore(store)) return null;
     const s = stores.get(normKey(store)) ?? stores.set(normKey(store), { name: store.trim(), items: new Map() }).get(normKey(store))!;
     const k = normKey(product);
     return (
