@@ -212,7 +212,7 @@ export function Tabs({ base, current, tabs }: { base: string; current: string; t
       {tabs.map((t) => (
         <Link
           key={t.key}
-          href={`${base}?tab=${t.key}`}
+          href={`${base}${base.includes("?") ? "&" : "?"}tab=${t.key}`}
           scroll={false}
           className={cn(
             "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium",

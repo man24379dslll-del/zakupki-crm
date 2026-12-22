@@ -17,6 +17,7 @@ export function Weeks({ value, min }: { value: number | null; min: number }) {
 
 export function reportInfo(d: StockData) {
   const days = d.snapshot.salesDays ? ` · расход — по продажам за ${d.snapshot.salesDays} дн.` : "";
+  if (d.snapshot.at) return `Остатки на конец дня ${d.snapshot.at.split("-").reverse().join(".")} по данным СРМ · расход — по продажам за ${d.snapshot.salesDays} дн. по этот день · товар в пути на прошлую дату не показывается`;
   if (d.snapshot.source === "file") return `Отчёт из Excel, загружен ${fmtDateTime(d.snapshot.createdAt)}${days}`;
   return `Данные из СРМ на ${fmtDateTime(d.snapshot.createdAt)}${days}`;
 }

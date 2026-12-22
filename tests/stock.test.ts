@@ -5,7 +5,9 @@ import { allocate, buildPlan, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type
 import ExcelJS from "exceljs";
 import { byName, guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
 import { boxCount, contactName, invoiceXlsx, longDate, parseInvoiceTemplate } from "../src/lib/stock/invoice";
-import { buildStock } from "../src/lib/stock/api";
+import { buildMovement, buildStock } from "../src/lib/stock/api";
+import { moveMatrix, stockMatrix, warehouseGroups } from "../src/lib/stock/matrix";
+import { parseView, withView } from "../src/lib/stock/view";
 
 const N = { min: 2, target: 3 };
 const wh = (id: string, kind: CalcWarehouse["kind"], parentId: string | null = null): CalcWarehouse => ({ id, name: id, kind, parentId, min: null, target: null });
@@ -116,4 +118,69 @@ test("шаблон накладной читается целиком", { skip: 
   assert.equal(t.contacts.length, 29);
   assert.equal(t.goods.length, 104);
   assert.equal(byName(t.goods.map((g) => [g.name, g.box] as const), "AlfaPlay 60 капс."), 108);
+});
+
+test("дата и период в адресе: сегодня — текущие данные, будущее и перевёрнутый период — ошибка", () => {
+  const T = "2026-12-22";
+  assert.deepEqual(parseView({}, T), { view: { mode: "now" } });
+  assert.deepEqual(parseView({ date: T }, T), { view: { mode: "now" } });
+  assert.deepEqual(parseView({ date: "2026-12-15" }, T), { view: { mode: "date", date: "2026-12-15" } });
+  assert.equal(parseView({ date: "2026-12-23" }, T).error, "Дата не может быть в будущем");
+  assert.equal(parseView({ date: "2026-02-30" }, T).error, "Неверная дата");
+  assert.deepEqual(parseView({ from: "2026-12-01" }, T), { view: { mode: "period", from: "2026-12-01", to: T } }, "без «по» — по сегодня");
+  assert.equal(parseView({ from: "2026-12-10", to: "2026-12-01" }, T).error, "Начало периода позже конца");
+  assert.equal(parseView({ from: "2025-01-01", to: "2026-12-01" }, T).error, "Период больше 366 дней");
+  assert.equal(withView("/stock?tab=table", { mode: "period", from: "2026-12-01", to: "2026-12-07" }), "/stock?tab=table&from=2026-12-01&to=2026-12-07");
+  assert.equal(withView("/stock", { mode: "now" }), "/stock");
+});
+
+test("движение за период: столбцы по типам операций, прочее — до сходимости с остатком на конец", () => {
+  const S = "(FG)Склад фасовки Калуга";
+  const r = buildMovement(
+    [{ name_store: S, name_product_stock: "Адмирал", balance: 100 }, { name_store: "Транзитный склад для перемещения", name_product_stock: "Адмирал", balance: 5 }],
+    [{ name_store: S, name_product_stock: "Адмирал", balance: 117 }],
+    [
+      { name_store: S, name_product_stock: "Адмирал", id_type_doc: "moveposting", income: 60, outcome: 0 },
+      { name_store: S, name_product_stock: "Адмирал", id_type_doc: "complect", income: 0, outcome: 30 },
+      { name_store: S, name_product_stock: "Адмирал", id_type_doc: "return", income: 4, outcome: 0 },
+      { name_store: S, name_product_stock: "Адмирал", id_type_doc: "moveloses", income: 0, outcome: 10 },
+      { name_store: S, name_product_stock: "Адмирал", id_type_doc: "loses", income: 0, outcome: 2 },
+      { name_store: S, name_product_stock: "Адмирал", id_type_doc: "align", income: 0, outcome: 5 },
+    ],
+  );
+  assert.equal(r.warehouses.length, 1, "транзитный склад не в счёт");
+  assert.deepEqual(r.warehouses[0].items[0], { name: "Адмирал", start: 100, income: 60, returned: 4, sold: 30, movedOut: 10, written: 2, other: -5, end: 117 });
+});
+
+test("таблица «товары × склады»: столбцы по ХАБам, цвет по запасу, у РЦ без цвета", () => {
+  const warehouses = [
+    { id: "s2", name: "Тула", kind: "STORE" as const, parentId: null, min: null, target: null },
+    { id: "s1", name: "Калуга", kind: "STORE" as const, parentId: "h", min: null, target: null },
+    { id: "h", name: "Москва-ХАБ", kind: "HUB" as const, parentId: null, min: null, target: null },
+    { id: "rc", name: "РЦ", kind: "RC" as const, parentId: null, min: null, target: null },
+  ];
+  assert.deepEqual(warehouseGroups(warehouses).map((g) => [g.title, g.cols.map((c) => c.id)]), [["Центральный склад", ["rc"]], ["ХАБ Москва-ХАБ", ["h", "s1"]], ["Напрямую с РЦ", ["s2"]]]);
+  const products = [{ id: "b", name: "Бета", min: null, target: null }, { id: "a", name: "Альфа", min: null, target: null }];
+  const m = stockMatrix(
+    {
+      warehouses,
+      products,
+      norms: { store: { min: 2, target: 3 }, buy: { min: 4, target: 8 } },
+      rows: [
+        { warehouseId: "rc", productId: "a", qty: 500, inTransit: 0, avgDaily: 0 },
+        { warehouseId: "h", productId: "a", qty: 5, inTransit: 0, avgDaily: 1 },
+        { warehouseId: "s1", productId: "a", qty: 10, inTransit: 0, avgDaily: 1 },
+        { warehouseId: "s2", productId: "a", qty: 30, inTransit: 0, avgDaily: 1 },
+        { warehouseId: "s2", productId: "b", qty: 3, inTransit: 0, avgDaily: 0 },
+      ],
+    },
+    "",
+  );
+  assert.deepEqual(m.rows.map((r) => r.name), ["Альфа", "Бета"]);
+  assert.deepEqual(m.rows[0].cells.map((c) => c && [c.v, c.tone]), [[500, null], [5, "red"], [10, "amber"], [30, "green"]]);
+  assert.equal(m.rows[0].total, 545);
+  assert.deepEqual(m.rows[1].cells, [null, null, null, { v: 3, tone: null }], "без продаж — без цвета");
+  assert.equal(stockMatrix({ warehouses, products, norms: { store: { min: 2, target: 3 }, buy: { min: 4, target: 8 } }, rows: [{ warehouseId: "s2", productId: "b", qty: 3, inTransit: 0, avgDaily: 0 }] }, "альф").rows.length, 0, "поиск по названию");
+  const mv = moveMatrix({ warehouses, products, rows: [{ warehouseId: "s1", productId: "b", start: 0, income: 5, returned: 0, sold: 2, movedOut: 0, written: 0, other: 0, end: 3 }] }, "sold");
+  assert.deepEqual(mv.rows[0].cells, [null, null, { v: 2, tone: null }, null]);
 });

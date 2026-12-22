@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/audit";
 import { normKey } from "@/lib/normalize";
 import { buildPlan, DEFAULT_NORMS, type CalcRow, type Norms } from "@/lib/stock/calc";
 import { today } from "@/lib/format";
-import { DEFAULT_API_URL, fetchStock, isTransitStore, StockApiError, type StockReport } from "@/lib/stock/api";
+import { DEFAULT_API_URL, fetchMovement, fetchStock, fetchStockAt, isTransitStore, StockApiError, type MoveItem, type StockReport } from "@/lib/stock/api";
 import { FAKE_STOCK, guessBox, guessWarehouse, warehouseShort } from "@/lib/stock/refs";
 import { ITEM_STATS } from "./orders";
 
@@ -125,7 +125,51 @@ export function refreshStock(userId: string | null) {
   return state.running as Promise<Awaited<ReturnType<typeof ingestReport>>>;
 }
 
-/** Последние данные из СРМ и всё, что по нему посчитано. Итоги не хранятся — считаются при каждом открытии */
+export interface SnapshotInfo {
+  id: string;
+  createdAt: Date;
+  source: "file" | "api";
+  fileName: string | null;
+  salesDays: number | null;
+  by: string | null;
+  /** данные на конец этого дня (прошлая дата); null — текущие */
+  at: string | null;
+}
+type RawRow = { warehouseId: string; productId: string; qty: number; inTransit: number; avgDaily: number };
+
+/** Склады, товары и нормы — общие для текущих данных, прошлой даты и периода */
+const loadRefs = cache(async () => {
+  const [allWarehouses, allProducts, norms, orderedRes] = await Promise.all([
+    db.select().from(schema.stockWarehouses).orderBy(schema.stockWarehouses.shortName),
+    db.select().from(schema.stockProducts).orderBy(schema.stockProducts.name),
+    loadNorms(),
+    // заказано у поставщиков и ещё не привезли
+    db.execute(sql`
+      WITH ${ITEM_STATS}
+      SELECT s.product_id, SUM(GREATEST(s.qty - s.delivered, 0)) AS qty
+      FROM item_stats s JOIN purchase_orders o ON o.id = s.order_id
+      WHERE o.deleted_at IS NULL AND o.status NOT IN ('DRAFT', 'CANCELLED', 'DELIVERED') AND NOT s.is_closed
+        AND s.product_id IN (SELECT product_id FROM stock_products WHERE product_id IS NOT NULL)
+      GROUP BY s.product_id`),
+  ]);
+  const ordered = new Map((orderedRes.rows as { product_id: string; qty: string }[]).map((r) => [r.product_id, Number(r.qty)]));
+  const warehouses = allWarehouses.filter((w) => !w.isIgnored).map((w) => ({ id: w.id, name: w.shortName, kind: w.kind, parentId: w.parentId, min: n(w.minWeeks), target: n(w.targetWeeks) }));
+  const products = allProducts.filter((p) => !p.isIgnored).map((p) => ({ id: p.id, name: p.name, boxQty: p.boxQty, min: n(p.minWeeks), target: n(p.targetWeeks), ordered: p.productId ? (ordered.get(p.productId) ?? 0) : 0, linked: !!p.productId }));
+  const wByKey = new Map(allWarehouses.map((w) => [w.key, w.id]));
+  const pByKey = new Map(allProducts.map((p) => [p.key, p.id]));
+  return { warehouses, products, norms, wByKey, pByKey };
+});
+type Refs = Awaited<ReturnType<typeof loadRefs>>;
+
+function assemble(snapshot: SnapshotInfo, refs: Refs, raw: RawRow[]) {
+  const { warehouses, products, norms } = refs;
+  const okW = new Set(warehouses.map((w) => w.id));
+  const okP = new Set(products.map((p) => p.id));
+  const rows: CalcRow[] = raw.filter((r) => okW.has(r.warehouseId) && okP.has(r.productId));
+  return { snapshot, warehouses, products, rows, norms, plan: buildPlan(rows, warehouses, products, norms) };
+}
+
+/** Последние данные из СРМ и всё, что по ним посчитано. Итоги не хранятся — считаются при каждом открытии */
 export const loadStock = cache(async () => {
   const last = () =>
     db
@@ -143,31 +187,61 @@ export const loadStock = cache(async () => {
     else [snapshot] = await job.then(last, () => []);
   }
   if (!snapshot) return null;
-  const [allWarehouses, allProducts, raw, norms, orderedRes] = await Promise.all([
-    db.select().from(schema.stockWarehouses).orderBy(schema.stockWarehouses.shortName),
-    db.select().from(schema.stockProducts).orderBy(schema.stockProducts.name),
-    db.select().from(schema.stockRows).where(eq(schema.stockRows.snapshotId, snapshot.id)),
-    loadNorms(),
-    // заказано у поставщиков и ещё не привезли
-    db.execute(sql`
-      WITH ${ITEM_STATS}
-      SELECT s.product_id, SUM(GREATEST(s.qty - s.delivered, 0)) AS qty
-      FROM item_stats s JOIN purchase_orders o ON o.id = s.order_id
-      WHERE o.deleted_at IS NULL AND o.status NOT IN ('DRAFT', 'CANCELLED', 'DELIVERED') AND NOT s.is_closed
-        AND s.product_id IN (SELECT product_id FROM stock_products WHERE product_id IS NOT NULL)
-      GROUP BY s.product_id`),
-  ]);
-  const ordered = new Map((orderedRes.rows as { product_id: string; qty: string }[]).map((r) => [r.product_id, Number(r.qty)]));
-  const warehouses = allWarehouses.filter((w) => !w.isIgnored).map((w) => ({ id: w.id, name: w.shortName, kind: w.kind, parentId: w.parentId, min: n(w.minWeeks), target: n(w.targetWeeks) }));
-  const products = allProducts.filter((p) => !p.isIgnored).map((p) => ({ id: p.id, name: p.name, boxQty: p.boxQty, min: n(p.minWeeks), target: n(p.targetWeeks), ordered: p.productId ? (ordered.get(p.productId) ?? 0) : 0, linked: !!p.productId }));
-  const okW = new Set(warehouses.map((w) => w.id));
-  const okP = new Set(products.map((p) => p.id));
-  const rows: CalcRow[] = raw
-    .filter((r) => okW.has(r.warehouseId) && okP.has(r.productId))
-    .map((r) => ({ warehouseId: r.warehouseId, productId: r.productId, qty: Number(r.qty), inTransit: Number(r.inTransit), avgDaily: Number(r.avgDaily) }));
-  return { snapshot, warehouses, products, rows, norms, plan: buildPlan(rows, warehouses, products, norms) };
+  const [refs, raw] = await Promise.all([loadRefs(), db.select().from(schema.stockRows).where(eq(schema.stockRows.snapshotId, snapshot.id))]);
+  return assemble({ ...snapshot, at: null }, refs, raw.map((r) => ({ warehouseId: r.warehouseId, productId: r.productId, qty: Number(r.qty), inTransit: Number(r.inTransit), avgDaily: Number(r.avgDaily) })));
 });
-export type StockData = NonNullable<Awaited<ReturnType<typeof loadStock>>>;
+export type StockData = ReturnType<typeof assemble>;
+
+// Прошлые даты и периоды не сохраняются: берутся из СРМ при открытии и 10 минут держатся в памяти, чтобы переходы между страницами были быстрыми
+const memo: Map<string, { at: number; job: Promise<unknown> }> = ((globalThis as { __stockMemo?: Map<string, { at: number; job: Promise<unknown> }> }).__stockMemo ??= new Map());
+function remember<T>(key: string, make: () => Promise<T>): Promise<T> {
+  const hit = memo.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.job as Promise<T>;
+  for (const [k, v] of memo) if (Date.now() - v.at >= 10 * 60 * 1000) memo.delete(k);
+  if (memo.size > 30) memo.delete(memo.keys().next().value!);
+  const job = make();
+  memo.set(key, { at: Date.now(), job });
+  job.catch(() => memo.delete(key));
+  return job;
+}
+function needApi() {
+  const cfg = stockApiConfig();
+  if (!cfg) throw new StockApiError("Подключение к СРМ не настроено: на сервере не задан ключ доступа");
+  return cfg;
+}
+/** Склады и товары из СРМ — по названию к нашим: новых, которых у нас ещё нет, на прошлую дату не заводим */
+const ids = (refs: Refs, store: string, product: string) => ({ warehouseId: refs.wByKey.get(normKey(store)), productId: refs.pByKey.get(normKey(product)) });
+
+/** Остатки на конец прошлого дня: расчёты те же, что для текущих, только товар в пути неизвестен */
+export async function loadStockAt(date: string): Promise<StockData> {
+  const cfg = needApi();
+  const [refs, days] = await Promise.all([loadRefs(), loadSalesDays()]);
+  const report = await remember(`at|${date}|${days}`, () => fetchStockAt(cfg, date, days));
+  const raw: RawRow[] = [];
+  for (const w of report.warehouses)
+    for (const i of w.items) {
+      const k = ids(refs, w.name, i.name);
+      if (k.warehouseId && k.productId) raw.push({ warehouseId: k.warehouseId, productId: k.productId, qty: i.qty, inTransit: 0, avgDaily: i.avgDaily });
+    }
+  return assemble({ id: `at-${date}`, createdAt: new Date(`${date}T21:00:00Z`), source: "api", fileName: null, salesDays: days, by: null, at: date }, refs, raw);
+}
+
+/** Движение за период по складам и товарам */
+export async function loadMovement(from: string, to: string) {
+  const cfg = needApi();
+  const refs = await loadRefs();
+  const report = await remember(`move|${from}|${to}`, () => fetchMovement(cfg, from, to, today()));
+  const okW = new Set(refs.warehouses.map((w) => w.id));
+  const okP = new Set(refs.products.map((p) => p.id));
+  const rows: ({ warehouseId: string; productId: string } & Omit<MoveItem, "name">)[] = [];
+  for (const w of report.warehouses)
+    for (const { name, ...v } of w.items) {
+      const k = ids(refs, w.name, name);
+      if (k.warehouseId && k.productId && okW.has(k.warehouseId) && okP.has(k.productId) && Object.values(v).some((x) => x)) rows.push({ warehouseId: k.warehouseId, productId: k.productId, ...v });
+    }
+  return { from, to, warehouses: refs.warehouses, products: refs.products, rows };
+}
+export type Movement = Awaited<ReturnType<typeof loadMovement>>;
 
 /** Заявки с ХАБов на склады: по ХАБам, внутри — по складам */
 export function hubShipmentsInOrder(d: StockData) {
