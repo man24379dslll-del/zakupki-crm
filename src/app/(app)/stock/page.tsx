@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { requirePagePerm } from "@/lib/auth";
-import { PERMS } from "@/lib/permissions";
+import { redirect } from "next/navigation";
+import { requirePagePerm, requireUser } from "@/lib/auth";
+import { can, PERMS } from "@/lib/permissions";
 import { fmtQty, today } from "@/lib/format";
 import { loadMovement, loadStock, loadStockAt, refreshStatus, type Movement, type StockData } from "@/lib/services/stock";
 import { StockApiError } from "@/lib/stock/api";
@@ -40,6 +41,8 @@ function Source({ hasData }: { hasData: boolean }) {
 }
 
 export default async function StockPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const me = await requireUser();
+  if (!can(me, PERMS.stockView) && can(me, PERMS.stockCount)) redirect("/stock/counts");
   await requirePagePerm(PERMS.stockView);
   const sp = await searchParams;
   const { view, error } = parseView({ date: qp(sp, "date"), from: qp(sp, "from"), to: qp(sp, "to") }, today());

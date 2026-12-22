@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { requirePagePerm } from "@/lib/auth";
-import { PERMS } from "@/lib/permissions";
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
+import { can, PERMS } from "@/lib/permissions";
 import { helpText, visibleHelp } from "@/lib/help";
 import { STOCK_HELP } from "@/lib/help-stock";
 import { HelpSections } from "@/components/help";
@@ -12,7 +13,8 @@ export const metadata = { title: "Инструкция: остатки" };
 
 /** Инструкция модуля «Остатки»: своя страница, чтобы не переходить в «Закупки» */
 export default async function StockHelpPage({ searchParams }: { searchParams: Promise<SP> }) {
-  const u = await requirePagePerm(PERMS.stockView);
+  const u = await requireUser();
+  if (!can(u, PERMS.stockView) && !can(u, PERMS.stockCount) && !can(u, PERMS.stockEdit)) redirect(`/no-access?perm=${encodeURIComponent(PERMS.stockView)}`);
   const text = qp(await searchParams, "q");
   const q = text.trim().toLowerCase();
   const all = visibleHelp(u.perms, u.role, STOCK_HELP);

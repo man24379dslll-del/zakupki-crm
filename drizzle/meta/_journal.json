@@ -85,6 +85,13 @@
       "when": 1797862189170,
       "tag": "0011_stock_invoices",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797934470947,
+      "tag": "0012_stock_counts",
+      "breakpoints": true
     }
   ]
 }

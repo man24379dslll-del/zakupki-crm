@@ -9,6 +9,7 @@ import { MobileNavToggle } from "@/components/client";
 import { InModule, ModuleSwitcher, NavLinks, type ModuleKey, type NavItem } from "./nav";
 import { ensureTaskReminders } from "@/lib/services/reminders";
 import { ensureContractReminders } from "@/lib/services/contracts";
+import { ensureCountReminders } from "@/lib/services/counts";
 import { orderScope, ORDER_STATS, OVERDUE_SQL } from "@/lib/services/orders";
 import { ROLE_LABEL, today } from "@/lib/format";
 import { btnClass } from "@/components/ui";
@@ -29,7 +30,7 @@ async function counters(u: SessionUser) {
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser();
-  await Promise.all([ensureTaskReminders(u.id), ensureContractReminders()]);
+  await Promise.all([ensureTaskReminders(u.id), ensureContractReminders(), ensureCountReminders()]);
   const c = await counters(u);
 
   const items: NavItem[] = [
@@ -47,15 +48,21 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 
   const modules: ModuleKey[] = ["purchases"];
-  if (can(u, PERMS.stockView)) modules.push("stock");
-  const stockItems: NavItem[] = [
-    { href: "/stock", label: "Остатки", icon: "boxes" },
-    { href: "/stock/requests", label: "Заявки", icon: "send" },
-    { href: "/stock/products", label: "Товары и коробки", icon: "box" },
-    { href: "/stock/norms", label: "Нормы и склады", icon: "sliders" },
-  ];
+  const stockView = can(u, PERMS.stockView);
+  const stockCount = can(u, PERMS.stockEdit) || can(u, PERMS.stockCount);
+  if (stockView || stockCount) modules.push("stock");
+  const stockItems: NavItem[] = stockView
+    ? [
+        { href: "/stock", label: "Остатки", icon: "boxes" },
+        { href: "/stock/requests", label: "Заявки", icon: "send" },
+        { href: "/stock/products", label: "Товары и коробки", icon: "box" },
+        { href: "/stock/norms", label: "Нормы и склады", icon: "sliders" },
+      ]
+    : [];
   // накладные и получатели — с паспортными данными, поэтому не для права «только смотреть»
   if (can(u, PERMS.stockEdit)) stockItems.splice(2, 0, { href: "/stock/invoices", label: "Накладные", icon: "file" }, { href: "/stock/contacts", label: "Кому и от кого", icon: "contact" });
+  if (stockCount) stockItems.splice(stockView ? stockItems.length - 2 : 0, 0, { href: "/stock/counts", label: "Инвентаризация", icon: "count" });
+  if (can(u, PERMS.stockEdit)) stockItems.splice(stockItems.findIndex((i) => i.href === "/stock/counts") + 1, 0, { href: "/stock/writeoffs", label: "Акты списания", icon: "writeoff" });
   stockItems.push({ href: "/stock/help", label: "Инструкция", icon: "book" });
   const rail = modules.length > 1;
 

@@ -601,6 +601,105 @@ export const stockInvoiceItems = pgTable(
   (t) => [index("stock_invoice_items_invoice_idx").on(t.invoiceId)],
 );
 
+/// инвентаризация склада: назначается на дату, ответственный пересчитывает «вслепую», руководитель утверждает акт
+export const stockCounts = pgTable(
+  "stock_counts",
+  {
+    id: id(),
+    number: serial("number").notNull(),
+    warehouseId: uuid("warehouse_id").notNull().references(() => stockWarehouses.id),
+    plannedDate: date("planned_date").notNull(),
+    /// ответственный с входом в программу; без входа — только имя, пересчёт вносится бланком
+    responsibleId: uuid("responsible_id").references(() => users.id),
+    responsibleName: text("responsible_name"),
+    status: text("status").$type<"PLANNED" | "COUNTING" | "RECOUNT" | "REVIEW" | "APPROVED" | "CANCELLED">().notNull().default("PLANNED"),
+    note: text("note"),
+    /// момент снятия учётного остатка из СРМ
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    startedById: uuid("started_by_id").references(() => users.id),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    /// движения по складу в СРМ, пока шёл пересчёт: { count, products: [{ name, qty }] }
+    movesDuring: jsonb("moves_during"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvedById: uuid("approved_by_id").references(() => users.id),
+    remindedAt: timestamp("reminded_at", { withTimezone: true }),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: created(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [index("stock_counts_date_idx").on(t.plannedDate)],
+);
+
+/// строка описи: учётный остаток на момент начала, пересчёт и повторный пересчёт (при расхождении)
+export const stockCountLines = pgTable(
+  "stock_count_lines",
+  {
+    id: id(),
+    countId: uuid("count_id").notNull().references(() => stockCounts.id, { onDelete: "cascade" }),
+    /// пусто — найден товар, которого нет в справочнике
+    productId: uuid("product_id").references(() => stockProducts.id),
+    name: text("name").notNull(),
+    bookQty: qty("book_qty").notNull().default("0"),
+    /// себестоимость за штуку из СРМ на момент начала; неизвестна — пусто
+    cost: priceCol("cost"),
+    counted: qty("counted"),
+    recounted: qty("recounted"),
+    /// из фактического количества — брак и просрочка (к списанию)
+    defect: qty("defect").notNull().default("0"),
+    reason: text("reason"),
+    /// добавлен при пересчёте (нет в учёте)
+    isExtra: boolean("is_extra").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("stock_count_lines_count_idx").on(t.countId)],
+);
+
+/// пересортица: недостача одного товара закрывается излишком другого
+export const stockCountRegrades = pgTable("stock_count_regrades", {
+  id: id(),
+  countId: uuid("count_id").notNull().references(() => stockCounts.id, { onDelete: "cascade" }),
+  shortLineId: uuid("short_line_id").notNull().references(() => stockCountLines.id, { onDelete: "cascade" }),
+  surplusLineId: uuid("surplus_line_id").notNull().references(() => stockCountLines.id, { onDelete: "cascade" }),
+  qty: qty("qty").notNull(),
+  createdAt: created(),
+});
+
+/// акт о списании товаров (ТОРГ-16): по итогам инвентаризации или отдельно (бой, брак, просрочка)
+export const stockWriteoffs = pgTable("stock_writeoffs", {
+  id: id(),
+  number: serial("number").notNull(),
+  date: date("date").notNull(),
+  warehouseId: uuid("warehouse_id").notNull().references(() => stockWarehouses.id),
+  legalEntityId: uuid("legal_entity_id").references(() => legalEntities.id),
+  countId: uuid("count_id").references(() => stockCounts.id),
+  /// основание: приказ, распоряжение
+  basis: text("basis"),
+  /// комиссия: строка на человека «должность — ФИО», первая — председатель
+  commission: text("commission"),
+  note: text("note"),
+  status: text("status").$type<"DRAFT" | "APPROVED">().notNull().default("DRAFT"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  approvedById: uuid("approved_by_id").references(() => users.id),
+  createdById: uuid("created_by_id").references(() => users.id),
+  createdAt: created(),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+});
+
+export const stockWriteoffItems = pgTable(
+  "stock_writeoff_items",
+  {
+    id: id(),
+    writeoffId: uuid("writeoff_id").notNull().references(() => stockWriteoffs.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").references(() => stockProducts.id),
+    name: text("name").notNull(),
+    qty: qty("qty").notNull(),
+    cost: priceCol("cost"),
+    reason: text("reason").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("stock_writeoff_items_writeoff_idx").on(t.writeoffId)],
+);
+
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
