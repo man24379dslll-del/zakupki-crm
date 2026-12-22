@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { and, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { requirePerm, requireUser } from "@/lib/auth";
+import { requirePerm } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
 import { logActivity, notify, type Changes } from "@/lib/audit";
 import { fdate, fnum, fstr, safe, UserError } from "@/lib/forms";
@@ -11,7 +11,7 @@ import { fmtDate, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { StockApiError } from "@/lib/stock/api";
 import { BlankError, checkRegrade, compare, needRecount, parseCountBlank, parseQty, suggestRegrades, writeoffFromCount } from "@/lib/stock/count";
-import { ACTIVE, bookFromApi, canWork, getCount, getWriteoff, movesSince, recountIds, costsFromApi, warehousePeople, type CountData } from "@/lib/services/counts";
+import { ACTIVE, bookFromApi, getCount, getWriteoff, movesSince, recountIds, costsFromApi, warehousePeople, type CountData } from "@/lib/services/counts";
 import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -43,31 +43,22 @@ export async function saveCountAction(_: ActionResult, fd: FormData): Promise<Ac
     const plannedDate = fdate(fd.get("plannedDate"));
     if (!plannedDate) throw new UserError("Укажите дату");
     if (!before && plannedDate < today()) throw new UserError("Дата уже прошла");
-    const responsibleId = uuid(fd.get("responsibleId"));
-    let responsibleName = responsibleId ? null : (fstr(fd.get("responsibleName"))?.replace(/\s+/g, " ").slice(0, 120) ?? null);
-    // не указан — ФИО получателя этого склада из «Кому и от кого»
-    if (!responsibleId && !responsibleName) responsibleName = (await warehousePeople()).get(w.id) ?? null;
-    if (!responsibleId && !responsibleName) throw new UserError("Укажите ответственного: выберите сотрудника или впишите ФИО. Для этого склада в «Кому и от кого» получатель не найден");
-    let respUser: { id: string; name: string } | undefined;
-    if (responsibleId) {
-      [respUser] = await db
-        .select({ id: schema.users.id, name: schema.users.name })
-        .from(schema.users)
-        .where(and(eq(schema.users.id, responsibleId), eq(schema.users.isActive, true), isNull(schema.users.deletedAt)));
-      if (!respUser) throw new UserError("Сотрудник не найден или заблокирован");
-    }
+    // ответственный — только ФИО (склад присылает пересчёт, вносит руководитель); не указан — по складу из «Кому и от кого»
+    let responsibleName = fstr(fd.get("responsibleName"))?.replace(/\s+/g, " ").slice(0, 120) ?? null;
+    if (!responsibleName) responsibleName = (await warehousePeople()).byWarehouse.get(w.id) ?? null;
+    if (!responsibleName) throw new UserError(`Укажите ответственного. Для склада «${w.shortName}» его нет в «Кому и от кого» — добавьте получателя этого склада там, тогда в следующий раз он подставится сам`);
     const note = fstr(fd.get("note"))?.slice(0, 2000) ?? null;
     const [busy] = await db
       .select({ number: schema.stockCounts.number, date: schema.stockCounts.plannedDate })
       .from(schema.stockCounts)
       .where(and(eq(schema.stockCounts.warehouseId, w.id), isNull(schema.stockCounts.deletedAt), inArray(schema.stockCounts.status, ACTIVE), id ? ne(schema.stockCounts.id, id) : undefined));
     if (busy) throw new UserError(`По складу «${w.shortName}» уже есть незавершённая инвентаризация № ${busy.number} на ${fmtDate(busy.date)}`);
-    const values = { warehouseId: w.id, plannedDate, responsibleId, responsibleName, note };
+    const values = { warehouseId: w.id, plannedDate, responsibleId: null, responsibleName, note };
     const savedId = await db.transaction(async (tx) => {
       const [c] = before
         ? await tx
             .update(schema.stockCounts)
-            .set({ ...values, remindedAt: before.responsibleId === responsibleId && before.plannedDate === plannedDate ? before.remindedAt : null })
+            .set({ ...values, remindedAt: before.plannedDate === plannedDate ? before.remindedAt : null })
             .where(eq(schema.stockCounts.id, before.id))
             .returning()
         : await tx
@@ -81,7 +72,7 @@ export async function saveCountAction(_: ActionResult, fd: FormData): Promise<Ac
         };
         cmp("Склад", before.warehouse, w.shortName);
         cmp("Дата", fmtDate(before.plannedDate), fmtDate(plannedDate));
-        cmp("Ответственный", before.responsible, respUser?.name ?? responsibleName);
+        cmp("Ответственный", before.responsible, responsibleName);
         cmp("Примечание", before.note, note);
       }
       await logActivity(tx, {
@@ -89,17 +80,9 @@ export async function saveCountAction(_: ActionResult, fd: FormData): Promise<Ac
         action: before ? "update" : "create",
         entityType: "stock",
         entityId: c.id,
-        summary: `${before ? "Изменена" : "Назначена"} инвентаризация № ${c.number}: ${w.shortName} на ${fmtDate(plannedDate)}, ответственный ${respUser?.name ?? responsibleName}`,
+        summary: `${before ? "Изменена" : "Назначена"} инвентаризация № ${c.number}: ${w.shortName} на ${fmtDate(plannedDate)}, ответственный ${responsibleName}`,
         changes,
       });
-      if (respUser && respUser.id !== u.id && (!before || before.responsibleId !== respUser.id || before.plannedDate !== plannedDate))
-        await notify(tx, {
-          userId: respUser.id,
-          type: "stock_count",
-          title: "Вам назначена инвентаризация",
-          body: `${w.shortName}: инвентаризация № ${c.number} на ${fmtDate(plannedDate)}`,
-          link: `/stock/counts/${c.id}`,
-        });
       return c.id;
     });
     redirect(`/stock/counts/${done(savedId)}`);
@@ -120,9 +103,8 @@ export async function cancelCountAction(_: ActionResult, fd: FormData): Promise<
 // ---------- начать: снять учётный остаток из СРМ ----------
 export async function startCountAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
-    const u = await requireUser();
+    const u = await requirePerm(PERMS.stockEdit);
     const c = await loadFor(fd, ["PLANNED"]);
-    if (!canWork(u, c)) throw new UserError("Начать может только ответственный или руководитель");
     if (fd.get("confirm") !== "1")
       return {
         needConfirm: `${c.plannedDate !== today() ? `Инвентаризация назначена на ${fmtDate(c.plannedDate)}, а сегодня ${fmtDate(today())}.\n` : ""}Сейчас программа возьмёт из СРМ учётный остаток склада «${c.warehouse}».\nДо сдачи пересчёта отгрузки и приёмку на этом складе нужно остановить. Собранные, но не отданные курьеру заказы и непринятые возвраты отложите отдельно — их не считают.\nНачать?`,
@@ -281,9 +263,8 @@ async function submit(c: CountData, userId: string, confirmed: boolean): Promise
 
 export async function saveCountsAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
-    const u = await requireUser();
+    const u = await requirePerm(PERMS.stockEdit);
     const c = await loadFor(fd, ["COUNTING", "RECOUNT"]);
-    if (!canWork(u, c)) throw new UserError("Вносить пересчёт может только ответственный или руководитель");
     const { values, extras } = readForm(fd, c);
     if (c.status === "RECOUNT" && extras.length) throw new UserError("На повторном пересчёте новые товары не добавляются");
     await writeCounts(c, values, extras, u.id);
@@ -300,9 +281,8 @@ export async function saveCountsAction(_: ActionResult, fd: FormData): Promise<A
 
 export async function uploadBlankAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
-    const u = await requireUser();
+    const u = await requirePerm(PERMS.stockEdit);
     const c = await loadFor(fd, ["COUNTING", "RECOUNT"]);
-    if (!canWork(u, c)) throw new UserError("Загружать пересчёт может только ответственный или руководитель");
     const f = fd.get("file");
     if (!(f instanceof File) || !f.size) throw new UserError("Выберите заполненный бланк");
     if (f.size > 10 * 1024 * 1024) throw new UserError("Файл больше 10 МБ");
@@ -400,8 +380,6 @@ export async function returnToRecountAction(_: ActionResult, fd: FormData): Prom
         summary: `Инвентаризация № ${c.number}: возвращена на повторный пересчёт (${ids.length} товар(ов))`,
         changes: { Статус: ["REVIEW", "RECOUNT"] },
       });
-      if (c.responsibleId && c.responsibleId !== u.id)
-        await notify(tx, { userId: c.responsibleId, type: "stock_count", title: "Пересчитайте ещё раз", body: `${c.warehouse}: инвентаризация № ${c.number}, товаров ${ids.length}`, link: `/stock/counts/${c.id}` });
     });
     done(c.id);
     return { ok: "Возвращена на повторный пересчёт" };
@@ -431,8 +409,6 @@ export async function approveCountAction(_: ActionResult, fd: FormData): Promise
         summary: `Утверждена инвентаризация № ${c.number} (${c.warehouse}): излишек ${t.surplus} шт., недостача ${t.shortage} шт. на ${t.shortageSum} ₽, брак ${t.defect} шт.`,
         changes: { Статус: ["REVIEW", "APPROVED"] },
       });
-      if (c.responsibleId && c.responsibleId !== u.id)
-        await notify(tx, { userId: c.responsibleId, type: "stock_count", title: "Инвентаризация утверждена", body: `${c.warehouse}: инвентаризация № ${c.number}`, link: `/stock/counts/${c.id}` });
       if (!wo.length) return null;
       const [w] = await tx
         .insert(schema.stockWriteoffs)

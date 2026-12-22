@@ -49,7 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const modules: ModuleKey[] = ["purchases"];
   const stockView = can(u, PERMS.stockView);
-  const stockCount = can(u, PERMS.stockEdit) || can(u, PERMS.stockCount);
+  const stockCount = can(u, PERMS.stockEdit);
   if (stockView || stockCount) modules.push("stock");
   const stockItems: NavItem[] = stockView
     ? [

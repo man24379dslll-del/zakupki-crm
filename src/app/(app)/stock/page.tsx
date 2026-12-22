@@ -42,7 +42,7 @@ function Source({ hasData }: { hasData: boolean }) {
 
 export default async function StockPage({ searchParams }: { searchParams: Promise<SP> }) {
   const me = await requireUser();
-  if (!can(me, PERMS.stockView) && can(me, PERMS.stockCount)) redirect("/stock/counts");
+  if (!can(me, PERMS.stockView) && can(me, PERMS.stockEdit)) redirect("/stock/counts");
   await requirePagePerm(PERMS.stockView);
   const sp = await searchParams;
   const { view, error } = parseView({ date: qp(sp, "date"), from: qp(sp, "from"), to: qp(sp, "to") }, today());

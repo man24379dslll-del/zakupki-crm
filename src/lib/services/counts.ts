@@ -14,15 +14,15 @@ const UUID = /^[0-9a-f-]{36}$/;
 const n = (v: string | number | null) => (v === null ? null : Number(v));
 
 /** Кто может вносить пересчёт: тот, кто назначает (stock.edit), или сам ответственный с правом пересчёта */
-export const canWork = (u: SessionUser, c: { responsibleId: string | null }) => can(u, PERMS.stockEdit) || (can(u, PERMS.stockCount) && c.responsibleId === u.id);
+/** Инвентаризацию ведёт руководитель (право «Остатки: менять»): склад присылает пересчёт, он вносит */
+export const canWork = (u: SessionUser) => can(u, PERMS.stockEdit);
 export const ACTIVE: CountStatus[] = ["PLANNED", "COUNTING", "RECOUNT", "REVIEW"];
 
 const resp = aliasedTable(schema.users, "resp");
 const appr = aliasedTable(schema.users, "appr");
 const author = aliasedTable(schema.users, "author");
 
-export async function listCounts(u: SessionUser) {
-  const own = !can(u, PERMS.stockEdit);
+export async function listCounts() {
   return db
     .select({
       id: schema.stockCounts.id,
@@ -37,7 +37,7 @@ export async function listCounts(u: SessionUser) {
     .from(schema.stockCounts)
     .innerJoin(schema.stockWarehouses, eq(schema.stockWarehouses.id, schema.stockCounts.warehouseId))
     .leftJoin(resp, eq(resp.id, schema.stockCounts.responsibleId))
-    .where(and(isNull(schema.stockCounts.deletedAt), own ? eq(schema.stockCounts.responsibleId, u.id) : undefined))
+    .where(isNull(schema.stockCounts.deletedAt))
     .orderBy(desc(schema.stockCounts.plannedDate), desc(schema.stockCounts.number));
 }
 
@@ -98,23 +98,6 @@ export type CountData = NonNullable<Awaited<ReturnType<typeof getCount>>>;
 
 /** Строки для повторного пересчёта: первый счёт не сошёлся с учётом */
 export const recountIds = (c: CountData) => new Set(c.lines.filter((l) => l.counted !== null && l.counted !== l.book).map((l) => l.id));
-
-/** Сотрудники, которых можно назначить ответственными: с правом пересчёта или назначения */
-export async function countPeople() {
-  const rows = await db
-    .select({ id: schema.users.id, name: schema.users.name, position: schema.users.position })
-    .from(schema.users)
-    .innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId))
-    .where(
-      and(
-        eq(schema.users.isActive, true),
-        isNull(schema.users.deletedAt),
-        sql`(${schema.users.extraPermissions} && ARRAY['stock.count','stock.edit']::text[] OR (${schema.roles.permissions} && ARRAY['stock.count','stock.edit']::text[] AND NOT ${schema.users.revokedPermissions} @> ARRAY['stock.count','stock.edit']::text[]))`,
-      ),
-    )
-    .orderBy(asc(schema.users.name));
-  return rows;
-}
 
 /**
  * Себестоимость из закупок: средневзвешенная цена поставок за 6 месяцев (как в карточке товара),
@@ -257,14 +240,14 @@ export async function ensureCountReminders() {
   await db.execute(sql`
     WITH due AS (
       UPDATE stock_counts c SET reminded_at = now()
-      WHERE c.deleted_at IS NULL AND c.status = 'PLANNED' AND c.reminded_at IS NULL AND c.responsible_id IS NOT NULL
+      WHERE c.deleted_at IS NULL AND c.status = 'PLANNED' AND c.reminded_at IS NULL AND c.created_by_id IS NOT NULL
         AND c.planned_date <= (now() AT TIME ZONE 'Europe/Moscow')::date + 1
-      RETURNING c.id, c.number, c.planned_date, c.responsible_id, c.warehouse_id
+      RETURNING c.id, c.number, c.planned_date, c.created_by_id, c.warehouse_id, c.responsible_name
     )
     INSERT INTO notifications (user_id, type, title, body, link)
-    SELECT due.responsible_id, 'stock_count',
+    SELECT due.created_by_id, 'stock_count',
       CASE WHEN due.planned_date <= (now() AT TIME ZONE 'Europe/Moscow')::date THEN 'Сегодня инвентаризация' ELSE 'Завтра инвентаризация' END,
-      w.short_name || ': инвентаризация № ' || due.number || ' на ' || to_char(due.planned_date, 'DD.MM.YYYY') || '. Перед началом остановите отгрузки со склада.',
+      w.short_name || ': инвентаризация № ' || due.number || ' на ' || to_char(due.planned_date, 'DD.MM.YYYY') || COALESCE(', ответственный ' || due.responsible_name, '') || '. Напомните складу остановить отгрузки.',
       '/stock/counts/' || due.id
     FROM due JOIN stock_warehouses w ON w.id = due.warehouse_id`);
 }
@@ -347,19 +330,31 @@ export const stockGoods = () =>
     .where(eq(schema.stockProducts.isIgnored, false))
     .orderBy(asc(schema.stockProducts.name));
 
-/** Ответственные по складам — ФИО получателя из «Кому и от кого», у которого указан этот склад */
-export async function warehousePeople(): Promise<Map<string, string>> {
-  const rows = await db
-    .select({ warehouseId: schema.stockContacts.warehouseId, details: schema.stockContacts.details })
-    .from(schema.stockContacts)
-    .where(and(eq(schema.stockContacts.isActive, true), sql`${schema.stockContacts.warehouseId} IS NOT NULL`))
-    .orderBy(asc(schema.stockContacts.name));
-  const out = new Map<string, string>();
-  for (const r of rows) {
-    const p = contactPerson(r.details);
-    if (p && r.warehouseId && !out.has(r.warehouseId)) out.set(r.warehouseId, p);
+/**
+ * Ответственные из «Кому и от кого» (только ФИО, без паспорта и телефона).
+ * Для склада: запись со связью «Склад в остатках», нет такой — запись, название которой совпадает с городом склада.
+ */
+export async function warehousePeople() {
+  const [contacts, warehouses] = await Promise.all([
+    db
+      .select({ name: schema.stockContacts.name, warehouseId: schema.stockContacts.warehouseId, details: schema.stockContacts.details })
+      .from(schema.stockContacts)
+      .where(eq(schema.stockContacts.isActive, true))
+      .orderBy(asc(schema.stockContacts.name)),
+    db.select({ id: schema.stockWarehouses.id, shortName: schema.stockWarehouses.shortName }).from(schema.stockWarehouses),
+  ]);
+  const people = contacts.flatMap((c) => {
+    const fio = contactPerson(c.details);
+    return fio ? [{ fio, place: c.name, warehouseId: c.warehouseId, key: normKey(c.name) }] : [];
+  });
+  const byWarehouse = new Map<string, string>();
+  for (const w of warehouses) {
+    const city = normKey(w.shortName);
+    const p = people.find((x) => x.warehouseId === w.id) ?? people.find((x) => x.key === city) ?? people.find((x) => x.key.split(" ")[0] === city);
+    if (p) byWarehouse.set(w.id, p.fio);
   }
-  return out;
+  const list = [...new Map(people.map((p) => [p.fio, { fio: p.fio, place: p.place }])).values()].sort((a, b) => a.fio.localeCompare(b.fio, "ru"));
+  return { byWarehouse, list };
 }
 
 export const activeWarehouses = () =>

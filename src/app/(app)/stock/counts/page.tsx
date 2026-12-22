@@ -16,8 +16,8 @@ export const metadata = { title: "Инвентаризация" };
 export default async function CountsPage() {
   const u = await requireUser();
   const edit = can(u, PERMS.stockEdit);
-  if (!edit && !can(u, PERMS.stockCount)) redirect(`/no-access?perm=${encodeURIComponent(PERMS.stockCount)}`);
-  const list = await listCounts(u);
+  if (!edit) redirect(`/no-access?perm=${encodeURIComponent(PERMS.stockEdit)}`);
+  const list = await listCounts();
   return (
     <>
       <PageHeader
@@ -28,7 +28,7 @@ export default async function CountsPage() {
             <TestBadge />
           </>
         }
-        subtitle={edit ? "Назначьте склад, дату и ответственного. Учётный остаток программа возьмёт из СРМ в момент начала пересчёта" : "Инвентаризации, где вы ответственный"}
+        subtitle="Назначьте склад, дату и ответственного. Учётный остаток программа возьмёт из СРМ в момент начала пересчёта"
       />
       {edit && (
         <div className="mb-4">
@@ -77,7 +77,7 @@ export default async function CountsPage() {
             </tbody>
           </Table>
         ) : (
-          <Empty>{edit ? "Инвентаризаций пока нет" : "Вам пока не назначено ни одной инвентаризации"}</Empty>
+          <Empty>Инвентаризаций пока нет</Empty>
         )}
       </Card>
     </>

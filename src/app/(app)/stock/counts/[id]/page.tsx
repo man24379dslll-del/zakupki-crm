@@ -34,11 +34,11 @@ const q = (v: number) => fmtQty(v);
 export default async function CountPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
   const u = await requireUser();
   const edit = can(u, PERMS.stockEdit);
-  if (!edit && !can(u, PERMS.stockCount)) redirect(`/no-access?perm=${encodeURIComponent(PERMS.stockCount)}`);
+  if (!edit) redirect(`/no-access?perm=${encodeURIComponent(PERMS.stockEdit)}`);
   const c = await getCount((await params).id);
   if (!c || c.deletedAt || (!edit && c.responsibleId !== u.id)) notFound();
   const sp = await searchParams;
-  const work = canWork(u, c);
+  const work = canWork(u);
   const st = COUNT_STATUS[c.status];
   return (
     <>
@@ -96,20 +96,19 @@ function Planned({ c, work, edit }: { c: CountData; work: boolean; edit: boolean
     <div className="space-y-4">
       <Card title="Как провести">
         <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
-          <li>В день инвентаризации остановите отгрузки и приёмку на складе. Собранные, но не отданные курьеру заказы и непринятые возвраты отложите — их не считают.</li>
-          <li>Нажмите «Начать». Программа возьмёт из СРМ, сколько товара числится на складе, — но ответственному это число не покажет.</li>
-          <li>Пересчитайте каждый товар и внесите количество: в программе или в бланке Excel.</li>
-          <li>Где счёт не сошёлся с учётом, программа попросит пересчитать ещё раз — не говоря, в какую сторону.</li>
-          <li>Руководитель проверит расхождения и утвердит акт.</li>
+          <li>Договоритесь с ответственным: в день инвентаризации склад останавливает отгрузки и приёмку. Собранные, но не отданные курьеру заказы и непринятые возвраты откладывают — их не считают.</li>
+          <li>Когда склад остановлен, нажмите «Начать». Программа возьмёт из СРМ, сколько товара числится на складе.</li>
+          <li>Скачайте бланк и отправьте складу. В бланке нет учётных количеств — склад считает вслепую.</li>
+          <li>Склад присылает заполненный бланк — загрузите его или впишите количество вручную.</li>
+          <li>Где счёт не сошёлся с учётом, программа попросит пересчитать ещё раз: отправьте складу бланк повторного пересчёта, не говоря, в какую сторону расхождение.</li>
+          <li>Проверьте расхождения и утвердите акт.</li>
         </ol>
-        {work ? (
+        {work && (
           <ActionForm action={startCountAction} className="mt-4">
             <input type="hidden" name="id" value={c.id} />
             {early && <p className="mb-2 text-sm text-amber-700">Инвентаризация назначена на {fmtDate(c.plannedDate)} — начать можно и раньше, программа переспросит.</p>}
             <SubmitButton>Начать инвентаризацию</SubmitButton>
           </ActionForm>
-        ) : (
-          <p className="mt-4 text-sm text-slate-500">Начать может ответственный или руководитель.</p>
         )}
       </Card>
       {edit && (
@@ -136,14 +135,16 @@ function Counting({ c }: { c: CountData }) {
   return (
     <div className="space-y-4">
       {recount ? (
-        <Alert>По {lines.length} товар(ам) счёт не сошёлся с учётом. Пересчитайте их ещё раз — заново, не глядя на прошлый счёт — и впишите, сколько штук на складе.</Alert>
+        <Alert>
+          По {lines.length} товар(ам) счёт не сошёлся с учётом. Скачайте бланк повторного пересчёта и отправьте складу: пусть пересчитают эти товары заново. Когда пришлют — загрузите бланк или впишите количество.
+        </Alert>
       ) : (
         <Alert tone="blue">
-          Учётный остаток снят из СРМ {fmtDateTime(c.startedAt)}. Отгрузки и приёмка на складе должны стоять до сдачи пересчёта. Впишите, сколько штук каждого товара на складе; нет товара — 0. Брак и просрочку посчитайте
-          вместе со всем товаром и отдельно укажите, сколько из них брака.
+          Учётный остаток снят из СРМ {fmtDateTime(c.startedAt)}. Отгрузки и приёмка на складе должны стоять до сдачи пересчёта. Скачайте бланк и отправьте складу. Когда пришлют — загрузите его или впишите, сколько штук
+          каждого товара; нет товара — 0. Брак и просрочку склад считает вместе со всем товаром и отдельно указывает, сколько из них брака.
         </Alert>
       )}
-      <Card title="Бланк Excel" actions={<span className="text-xs text-slate-500">для склада без входа в программу</span>}>
+      <Card title="Бланк Excel" actions={<span className="text-xs text-slate-500">отправьте складу, а заполненный загрузите</span>}>
         <div className="flex flex-wrap items-end gap-4">
           <a href={`/api/stock/count/${c.id}/blank`} className={btnClass("secondary", "md")}>
             ⬇ Скачать бланк{recount ? " повторного пересчёта" : ""}

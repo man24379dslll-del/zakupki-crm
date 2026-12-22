@@ -239,16 +239,3 @@ export async function parseCountBlank(buf: Buffer, ids: Set<string>) {
   if (!known.length) throw new BlankError("В файле не найдено строк этой инвентаризации. Скачайте бланк заново из программы и заполните его");
   return { known, extra };
 }
-
-const words = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/ё/g, "е")
-    .split(/[\s.]+/)
-    .filter((w) => w.length > 1);
-/** Сотрудник с тем же ФИО: все слова его имени есть в ФИО получателя (порядок и отчество не важны) */
-export function samePerson(fio: string, userName: string) {
-  const f = new Set(words(fio));
-  const u = words(userName);
-  return u.length >= 2 && u.every((w) => f.has(w));
-}

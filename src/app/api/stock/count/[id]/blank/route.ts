@@ -10,7 +10,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   if (!u) return new Response("Требуется вход", { status: 401 });
   const c = await getCount((await params).id);
   if (!c || c.deletedAt) return new Response("Инвентаризация не найдена", { status: 404 });
-  if (!canWork(u, c)) return new Response("Нет доступа", { status: 403 });
+  if (!canWork(u)) return new Response("Нет доступа", { status: 403 });
   if (c.status !== "COUNTING" && c.status !== "RECOUNT") return new Response("Пересчёт сейчас не идёт", { status: 409 });
   const recount = c.status === "RECOUNT";
   const ids = recountIds(c);

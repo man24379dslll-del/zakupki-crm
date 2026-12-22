@@ -22,7 +22,6 @@ export const PERMS = {
   settingsEdit: "settings.edit",
   stockView: "stock.view", // модуль «Остатки»: смотреть остатки и заявки
   stockEdit: "stock.edit", // модуль «Остатки»: менять нормы и склады, накладные с данными получателей, назначать и утверждать инвентаризации
-  stockCount: "stock.count", // модуль «Остатки»: вносить пересчёт по своей инвентаризации (без учётных остатков)
 } as const;
 
 export type Perm = (typeof PERMS)[keyof typeof PERMS];
@@ -47,12 +46,11 @@ export const PERM_LABELS: Record<Perm, string> = {
   "settings.edit": "Менять настройки",
   "stock.view": "Модуль «Остатки»: смотреть остатки и заявки",
   "stock.edit": "Модуль «Остатки»: менять нормы, делать накладные, назначать и утверждать инвентаризации и акты списания",
-  "stock.count": "Модуль «Остатки»: проводить пересчёт по своей инвентаризации",
 };
 
 const ALL = Object.values(PERMS) as Perm[];
 /** Модуль «Остатки» пока тестовый: не входит ни в одну роль, даже руководителя, — только по галочке у сотрудника */
-const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit, PERMS.stockCount];
+const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit];
 
 export const ROLE_DEFAULTS: Record<"ADMIN" | "BUYER" | "VIEWER", { name: string; perms: Perm[] }> = {
   ADMIN: { name: "Администратор / Руководитель", perms: ALL.filter((p) => !BY_HAND.includes(p)) },
@@ -61,7 +59,7 @@ export const ROLE_DEFAULTS: Record<"ADMIN" | "BUYER" | "VIEWER", { name: string;
 };
 
 /** Права, которые руководитель может выдать закупщику/наблюдателю дополнительно */
-export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit, PERMS.stockCount];
+export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit];
 
 export interface SessionUser {
   id: string;
@@ -92,6 +90,6 @@ export const PERM_GROUPS: { title: string; perms: Perm[] }[] = [
   { title: "Заказы, поставки, оплаты", perms: [PERMS.ordersEdit, PERMS.ordersViewAll, PERMS.ordersCancel, PERMS.overDeliveryApprove, PERMS.deliveriesEdit, PERMS.ordersTransfer] },
   { title: "Справочники", perms: [PERMS.suppliersEdit, PERMS.productsEdit, PERMS.productsMerge] },
   { title: "Задачи и аналитика", perms: [PERMS.tasksAssign, PERMS.tasksViewAll, PERMS.statsViewAll] },
-  { title: "Модуль «Остатки» (тест)", perms: [PERMS.stockView, PERMS.stockEdit, PERMS.stockCount] },
+  { title: "Модуль «Остатки» (тест)", perms: [PERMS.stockView, PERMS.stockEdit] },
   { title: "Управление", perms: [PERMS.usersManage, PERMS.auditView, PERMS.importRun, PERMS.deleteRecords, PERMS.settingsEdit] },
 ];

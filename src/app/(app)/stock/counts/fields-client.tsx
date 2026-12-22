@@ -1,13 +1,12 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { Combobox, type ComboOption } from "@/components/combobox";
-import { samePerson } from "@/lib/stock/count";
 
 const label = "mb-1 block text-xs font-medium text-slate-600";
 const hint = "mt-1 block text-xs text-slate-500";
-const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-brand-500 focus:outline-none";
 
-/** Склад и ответственный: при выборе склада ответственный подставляется из «Кому и от кого» */
+/** Склад и ответственный: при выборе склада ответственный подставляется из «Кому и от кого» (по связи или по городу) */
 export function WarehouseAndPerson({
   warehouses,
   people,
@@ -15,23 +14,21 @@ export function WarehouseAndPerson({
   v,
 }: {
   warehouses: ComboOption[];
-  people: (ComboOption & { name: string })[];
+  people: ComboOption[];
   byWarehouse: Record<string, string>;
-  v?: { warehouseId: string; responsibleId: string | null; responsibleName: string | null };
+  v?: { warehouseId: string; responsibleName: string | null };
 }) {
-  const [userId, setUserId] = useState(v?.responsibleId ?? "");
   const [name, setName] = useState(v?.responsibleName ?? "");
-  const [auto, setAuto] = useState<string | null>(null);
+  const [auto, setAuto] = useState(false);
+  const [missing, setMissing] = useState<string | null>(null);
   const [ver, setVer] = useState(0);
   function pickWarehouse(id: string) {
     const fio = byWarehouse[id];
-    if (!fio) return setAuto(null);
-    // не затираем то, что вписали руками
-    if ((userId && !auto) || (name && name !== auto)) return;
-    const u = people.find((p) => samePerson(fio, p.name));
-    setAuto(fio);
-    setUserId(u?.value ?? "");
-    setName(u ? "" : fio);
+    setMissing(fio ? null : (warehouses.find((w) => w.value === id)?.label ?? null));
+    // вписанное руками не затираем
+    if (name && !auto) return;
+    setName(fio ?? "");
+    setAuto(!!fio);
     setVer((x) => x + 1);
   }
   return (
@@ -41,37 +38,35 @@ export function WarehouseAndPerson({
           Склад <span className="text-rose-500">*</span>
         </span>
         <Combobox name="warehouseId" required placeholder="Выберите склад" defaultValue={v?.warehouseId ?? ""} options={warehouses} onPick={pickWarehouse} />
-        {auto && <span className={hint}>Ответственный — из «Кому и от кого»: {auto}</span>}
       </label>
-      <label className="block">
-        <span className={label}>Ответственный — сотрудник</span>
+      <div className="block sm:col-span-1 lg:col-span-2">
+        <span className={label}>
+          Ответственный <span className="text-rose-500">*</span>
+        </span>
         <Combobox
           key={ver}
-          name="responsibleId"
-          placeholder="Нет в программе"
-          defaultValue={userId}
+          name="responsibleName"
+          free
+          placeholder="ФИО — подставится по складу"
+          defaultValue={name}
           options={people}
           onPick={(x) => {
-            setUserId(x);
-            setAuto(null);
+            setName(x);
+            setAuto(false);
           }}
         />
-        <span className={hint}>Получит уведомление и сам внесёт пересчёт</span>
-      </label>
-      <label className="block">
-        <span className={label}>…или ФИО, если нет входа в программу</span>
-        <input
-          name="responsibleName"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setAuto(null);
-          }}
-          placeholder="Подставится по складу"
-          className={input}
-        />
-        <span className={hint}>Пересчёт тогда вносится бланком Excel</span>
-      </label>
+        {missing ? (
+          <span className="mt-1 block text-xs text-amber-700">
+            Для склада «{missing}» ответственного нет в{" "}
+            <Link href="/stock/contacts" className="font-medium underline">
+              «Кому и от кого»
+            </Link>
+            . Выберите из списка или впишите ФИО — и, пожалуйста, добавьте получателя этого склада туда.
+          </span>
+        ) : (
+          <span className={hint}>{auto ? "Из «Кому и от кого» — по складу" : "Из «Кому и от кого» или впишите ФИО"}</span>
+        )}
+      </div>
     </>
   );
 }

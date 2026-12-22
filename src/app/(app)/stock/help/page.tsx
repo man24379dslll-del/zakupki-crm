@@ -14,7 +14,7 @@ export const metadata = { title: "Инструкция: остатки" };
 /** Инструкция модуля «Остатки»: своя страница, чтобы не переходить в «Закупки» */
 export default async function StockHelpPage({ searchParams }: { searchParams: Promise<SP> }) {
   const u = await requireUser();
-  if (!can(u, PERMS.stockView) && !can(u, PERMS.stockCount) && !can(u, PERMS.stockEdit)) redirect(`/no-access?perm=${encodeURIComponent(PERMS.stockView)}`);
+  if (!can(u, PERMS.stockView) && !can(u, PERMS.stockEdit)) redirect(`/no-access?perm=${encodeURIComponent(PERMS.stockView)}`);
   const text = qp(await searchParams, "q");
   const q = text.trim().toLowerCase();
   const all = visibleHelp(u.perms, u.role, STOCK_HELP);
