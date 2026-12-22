@@ -11,7 +11,7 @@ import { fmtDate, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { StockApiError } from "@/lib/stock/api";
 import { BlankError, checkRegrade, compare, needRecount, parseCountBlank, parseQty, suggestRegrades, writeoffFromCount } from "@/lib/stock/count";
-import { ACTIVE, bookFromApi, canWork, getCount, getWriteoff, movesSince, recountIds, costsFromApi, type CountData } from "@/lib/services/counts";
+import { ACTIVE, bookFromApi, canWork, getCount, getWriteoff, movesSince, recountIds, costsFromApi, warehousePeople, type CountData } from "@/lib/services/counts";
 import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -44,8 +44,10 @@ export async function saveCountAction(_: ActionResult, fd: FormData): Promise<Ac
     if (!plannedDate) throw new UserError("Укажите дату");
     if (!before && plannedDate < today()) throw new UserError("Дата уже прошла");
     const responsibleId = uuid(fd.get("responsibleId"));
-    const responsibleName = responsibleId ? null : (fstr(fd.get("responsibleName"))?.replace(/\s+/g, " ").slice(0, 120) ?? null);
-    if (!responsibleId && !responsibleName) throw new UserError("Укажите ответственного: выберите сотрудника или впишите имя");
+    let responsibleName = responsibleId ? null : (fstr(fd.get("responsibleName"))?.replace(/\s+/g, " ").slice(0, 120) ?? null);
+    // не указан — ФИО получателя этого склада из «Кому и от кого»
+    if (!responsibleId && !responsibleName) responsibleName = (await warehousePeople()).get(w.id) ?? null;
+    if (!responsibleId && !responsibleName) throw new UserError("Укажите ответственного: выберите сотрудника или впишите ФИО. Для этого склада в «Кому и от кого» получатель не найден");
     let respUser: { id: string; name: string } | undefined;
     if (responsibleId) {
       [respUser] = await db
@@ -178,20 +180,18 @@ async function writeCounts(c: CountData, values: Map<string, { q: number | null;
         .where(and(eq(schema.stockCountLines.id, id), eq(schema.stockCountLines.countId, c.id)));
     }
     if (extras.length)
-      await tx
-        .insert(schema.stockCountLines)
-        .values(
-          extras.map((x, i) => ({
-            countId: c.id,
-            productId: pid.get(normKey(x.name)) ?? null,
-            name: x.name,
-            bookQty: "0",
-            counted: String(x.counted),
-            defect: String(x.defect ?? 0),
-            isExtra: true,
-            sortOrder: 100000 + c.lines.length + i,
-          })),
-        );
+      await tx.insert(schema.stockCountLines).values(
+        extras.map((x, i) => ({
+          countId: c.id,
+          productId: pid.get(normKey(x.name)) ?? null,
+          name: x.name,
+          bookQty: "0",
+          counted: String(x.counted),
+          defect: String(x.defect ?? 0),
+          isExtra: true,
+          sortOrder: 100000 + c.lines.length + i,
+        })),
+      );
     await logActivity(tx, {
       userId,
       action: "update",

@@ -17,6 +17,24 @@ export function longDate(iso: string) {
 export const contactName = (details: string) => details.split("/")[0].replace(/\s+/g, " ").trim();
 /** Для подсказки в списках: только адрес, без ФИО и паспорта */
 export const contactAddress = (details: string) => (details.split("/")[1] ?? "").trim();
+/**
+ * ФИО из строки «Название / адрес / ФИО (паспорт …), тел. …» — без паспорта и телефона.
+ * Ищем с конца часть, похожую на ФИО: 2–3 слова с заглавной буквы (инициалы допускаются).
+ */
+export function contactPerson(details: string): string | null {
+  const parts = details.split("/").slice(1).reverse();
+  for (const raw of parts) {
+    const t = raw
+      .replace(/\([^)]*\)?/g, " ")
+      .replace(/,?\s*(тел|телефон|т)\.?\s*:?[\s\d+()-]*$/i, " ")
+      .replace(/[\d+]+/g, " ")
+      .replace(/[,;]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (/^[А-ЯЁ][а-яё-]+(\s+([А-ЯЁ][а-яё-]+|[А-ЯЁ]\.\s?([А-ЯЁ]\.)?)){1,2}$/.test(t)) return t;
+  }
+  return null;
+}
 
 export class TemplateError extends Error {}
 export interface InvoiceTemplate {

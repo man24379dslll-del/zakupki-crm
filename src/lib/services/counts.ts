@@ -6,6 +6,7 @@ import { normKey } from "@/lib/normalize";
 import { callAll, StockApiError } from "@/lib/stock/api";
 import { FAKE_STOCK } from "@/lib/stock/refs";
 import type { CountLine, CountStatus, Regrade } from "@/lib/stock/count";
+import { contactPerson } from "@/lib/stock/invoice";
 import { stockApiConfig } from "./stock";
 import { allProductsAvg } from "./prices";
 
@@ -345,6 +346,21 @@ export const stockGoods = () =>
     .from(schema.stockProducts)
     .where(eq(schema.stockProducts.isIgnored, false))
     .orderBy(asc(schema.stockProducts.name));
+
+/** Ответственные по складам — ФИО получателя из «Кому и от кого», у которого указан этот склад */
+export async function warehousePeople(): Promise<Map<string, string>> {
+  const rows = await db
+    .select({ warehouseId: schema.stockContacts.warehouseId, details: schema.stockContacts.details })
+    .from(schema.stockContacts)
+    .where(and(eq(schema.stockContacts.isActive, true), sql`${schema.stockContacts.warehouseId} IS NOT NULL`))
+    .orderBy(asc(schema.stockContacts.name));
+  const out = new Map<string, string>();
+  for (const r of rows) {
+    const p = contactPerson(r.details);
+    if (p && r.warehouseId && !out.has(r.warehouseId)) out.set(r.warehouseId, p);
+  }
+  return out;
+}
 
 export const activeWarehouses = () =>
   db

@@ -313,7 +313,11 @@ function CompareTable({ c, all, reasons }: { c: CountData; all: boolean; reasons
       ) : (
         <div className="p-6 text-center text-sm text-emerald-700">Всё сошлось с учётом, брака нет.</div>
       )}
-      {t.noCost > 0 && <div className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">У {t.noCost} товар(ов) нет себестоимости ни в закупках, ни в СРМ — их суммы не посчитаны. Свяжите их с товарами закупок в «Товары и коробки».</div>}
+      {t.noCost > 0 && (
+        <div className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">
+          У {t.noCost} товар(ов) нет себестоимости ни в закупках, ни в СРМ — их суммы не посчитаны. Свяжите их с товарами закупок в «Товары и коробки».
+        </div>
+      )}
     </Card>
   );
 }

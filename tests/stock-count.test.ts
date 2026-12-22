@@ -77,3 +77,16 @@ test("инвентаризация: акт и ТОРГ-16 собираются �
   const s = JSON.stringify(wb.worksheets[0].getSheetValues());
   assert.ok(/ТОРГ-16/.test(s) && /0330216/.test(s) && /АКТ О СПИСАНИИ ТОВАРОВ № 1 от «22» декабря 2026 г\./.test(s) && /Петров/.test(s));
 });
+
+test("ответственный по складу: ФИО из строки получателя, без паспорта и телефона", async () => {
+  const { contactPerson } = await import("../src/lib/stock/invoice");
+  const { samePerson } = await import("../src/lib/stock/count");
+  assert.equal(contactPerson("Тестоград / г. Тестоград, ул. Вымышленная, д.1 / Петрова Мария Ивановна (паспорт: 00 00 000000), тел.: +7 900 000-00-00"), "Петрова Мария Ивановна");
+  assert.equal(contactPerson("Склад / адрес / Сидоров П. П., тел. 8 900 000 00 00"), "Сидоров П. П.");
+  assert.equal(contactPerson("Склад / г. Город, ул. Улица, д. 5"), null);
+  assert.equal(contactPerson("Склад"), null);
+  assert.ok(samePerson("Петрова Мария Ивановна", "Мария Петрова"));
+  assert.ok(samePerson("Петрова Мария Ивановна", "петрова мария"));
+  assert.ok(!samePerson("Петрова Мария Ивановна", "Мария Иванова"));
+  assert.ok(!samePerson("Петрова Мария Ивановна", "Мария"));
+});
