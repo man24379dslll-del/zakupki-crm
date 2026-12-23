@@ -1,6 +1,8 @@
 import "server-only";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
+import { logActivity } from "@/lib/audit";
+import { UserError } from "@/lib/forms";
 import { normKey } from "@/lib/normalize";
 import { today } from "@/lib/format";
 import { expenses, returnState } from "@/lib/warehouse/returns";
@@ -15,6 +17,15 @@ export async function getReturn(id: string, tx: Tx | typeof db = db) {
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
   const [r] = await tx.select().from(schema.whReturns).where(eq(schema.whReturns.id, id));
   return r ?? null;
+}
+
+/** Удалить возврат или вернуть удалённый: из карточки, из «Удалённых» и при отмене действий за день */
+export async function setReturnDeleted(tx: Tx, id: string, deleted: boolean, userId: string, why = "") {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('wh:returns'))`);
+  const r = await getReturn(id, tx);
+  if (!r || !!r.deletedAt === deleted) throw new UserError("Возврат уже изменил кто-то другой: обновите страницу");
+  await tx.update(schema.whReturns).set({ deletedAt: deleted ? new Date() : null, version: r.version + 1 }).where(eq(schema.whReturns.id, r.id));
+  await logActivity(tx, { userId, action: deleted ? "delete" : "restore", entityType: "warehouse", entityId: r.id, summary: `Склад: возврат ${returnNo(r.number)} ${deleted ? "удалён" : "восстановлен"}${why}` });
 }
 
 export const SHOW = { open: "Не обработаны", overdue: "Просрочены", done: "Обработаны", late: "Обработаны с опозданием", deleted: "Удалённые" } as const;

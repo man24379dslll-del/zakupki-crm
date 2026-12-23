@@ -83,7 +83,7 @@ export default async function UsersPage() {
               {!u.is_active && <Badge tone="red">заблокирован</Badge>}
               <span className="text-xs text-slate-500">логин {u.login} · последний вход {fmtDateTime(u.last_login_at)} · заказов {u.orders}</span>
               <span className="ml-auto flex gap-2">
-                <Link href={`/settings?tab=audit&user=${u.id}`} className="text-xs text-brand-700 hover:underline">действия</Link>
+                <Link href={`/settings/audit?user=${u.id}`} className="text-xs text-brand-700 hover:underline">действия</Link>
                 {u.id !== me.id && (
                   <>
                     <ConfirmButton action={resetPasswordAction} question="Сбросить пароль?" variant="secondary" hidden={{ id: u.id }}>Сбросить пароль</ConfirmButton>

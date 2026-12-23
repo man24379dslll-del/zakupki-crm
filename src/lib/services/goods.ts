@@ -314,7 +314,7 @@ export async function receiveTransfer(tx: Tx, id: string, on: string, userId: st
 }
 
 /** Отмена приёмки, отмена и возврат перемещения. Возвращает товары, у которых остаток стал меньше нуля */
-export async function changeTransfer(tx: Tx, id: string, what: "unreceive" | "cancel" | "restore", userId: string) {
+export async function changeTransfer(tx: Tx, id: string, what: "unreceive" | "cancel" | "restore", userId: string, why = "") {
   await lockGoods(tx);
   const d = await getTransfer(id, tx);
   if (!d) throw new UserError("Перемещение не найдено");
@@ -322,6 +322,6 @@ export async function changeTransfer(tx: Tx, id: string, what: "unreceive" | "ca
   if (what === "unreceive" ? !t.receivedOn || t.deletedAt : what === "cancel" ? t.deletedAt : !t.deletedAt) throw new UserError("Перемещение уже изменил кто-то другой: обновите страницу");
   await tx.update(schema.whTransfers).set(what === "unreceive" ? { receivedOn: null } : { deletedAt: what === "cancel" ? new Date() : null }).where(eq(schema.whTransfers.id, id));
   const word = { unreceive: "отменена приёмка", cancel: "отменено", restore: "возвращено" }[what];
-  await logActivity(tx, { userId, action: what === "cancel" ? "delete" : what === "restore" ? "restore" : "update", entityType: "warehouse", entityId: id, summary: `Склад: ${transferTitle(t)} — ${word}`, changes: what === "unreceive" ? { "Принято": [t.receivedOn, null] } : undefined });
+  await logActivity(tx, { userId, action: what === "cancel" ? "delete" : what === "restore" ? "restore" : "update", entityType: "warehouse", entityId: id, summary: `Склад: ${transferTitle(t)} — ${word}${why}`, changes: what === "unreceive" ? { "Принято": [t.receivedOn, null] } : undefined });
   return belowZero(tx, lines.map((l) => l.goodsId), new Map((await listGoods(tx)).map((g) => [g.id, g])));
 }

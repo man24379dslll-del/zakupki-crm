@@ -10,7 +10,7 @@ import { fmtMoney, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { DEFAULT_TARIFFS, OUTPUT_LABEL, type Tariffs } from "@/lib/warehouse/pay";
 import { affectedClosed, fmtTime, isDate, isMonth, monthLabel } from "@/lib/warehouse/month";
-import { assertOpen, loadPay, loadPlan, loadTariffs, lockMonth, saveCells, type Cell, type SheetKind } from "@/lib/services/warehouse";
+import { assertOpen, loadPay, loadPlan, loadTariffs, lockMonth, saveCells, setAdvanceDeleted, type Cell, type SheetKind } from "@/lib/services/warehouse";
 import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -205,16 +205,9 @@ export async function toggleAdvanceAction(_: ActionResult, fd: FormData): Promis
     const id = fstr(fd.get("id"));
     const restore = fd.get("restore") === "1";
     if (!id || !UUID.test(id)) throw new UserError("Аванс не найден");
-    return db.transaction(async (tx) => {
-      const [r] = await tx.select({ a: schema.whAdvances, name: schema.whEmployees.name }).from(schema.whAdvances).innerJoin(schema.whEmployees, eq(schema.whEmployees.id, schema.whAdvances.employeeId)).where(eq(schema.whAdvances.id, id));
-      if (!r) throw new UserError("Аванс не найден");
-      await lockMonth(tx, r.a.month);
-      await assertOpen(tx, r.a.month);
-      await tx.update(schema.whAdvances).set({ deletedAt: restore ? null : new Date() }).where(eq(schema.whAdvances.id, id));
-      await logActivity(tx, { userId: u.id, action: restore ? "restore" : "delete", entityType: PAY_LOG, entityId: id, summary: `Склад: аванс ${restore ? "возвращён" : "убран"} — ${r.name}, ${fmtMoney(r.a.amount, 2)} за ${monthLabel(r.a.month)}` });
-      refresh();
-      return { ok: restore ? "Возвращён" : "Убран" };
-    });
+    await db.transaction((tx) => setAdvanceDeleted(tx, id, !restore, u.id));
+    refresh();
+    return { ok: restore ? "Возвращён" : "Убран" };
   });
 }
 

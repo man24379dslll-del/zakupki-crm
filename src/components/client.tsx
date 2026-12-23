@@ -1,6 +1,6 @@
 "use client";
 import { createContext, startTransition, useActionState, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { createPortal, useFormStatus } from "react-dom";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { btnClass, cn, type BtnVariant } from "./ui";
 import { Combobox } from "./combobox";
@@ -150,13 +150,15 @@ export function MobileNavToggle({ children }: { children: ReactNode }) {
           <path d="M3 5h14M3 10h14M3 15h14" />
         </svg>
       </button>
-      {open && (
-        <div className="fixed inset-0 z-40 lg:hidden" onClick={() => setOpen(false)}>
+      {/* в body, а не в шапке: размытие шапки обрезает вложенное fixed-меню по её высоте */}
+      {open && createPortal(
+        <div className="fixed inset-0 z-40 print:hidden lg:hidden" onClick={() => setOpen(false)}>
           <div className="absolute inset-0 bg-slate-900/30" />
           <div className="absolute inset-y-0 left-0 w-64 overflow-y-auto bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
             {children}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

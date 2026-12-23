@@ -69,7 +69,7 @@ export default async function ImportPreview({ params }: { params: Promise<{ id: 
 
   return (
     <>
-      <PageHeader title={`Импорт «${batch.fileName}»`} back={{ href: "/settings?tab=import", label: "Импорт" }} subtitle={done ? `Статус: ${batch.status === "done" ? "выполнен" : batch.status}` : "Шаг 1 — проверьте распознавание и настройки. Шаг 2 — подтвердите импорт внизу страницы."} />
+      <PageHeader title={`Импорт «${batch.fileName}»`} back={{ href: "/settings/import", label: "Импорт" }} subtitle={done ? `Статус: ${batch.status === "done" ? "выполнен" : batch.status}` : "Шаг 1 — проверьте распознавание и настройки. Шаг 2 — подтвердите импорт внизу страницы."} />
       {done && <div className="mb-4"><Alert tone="green">Импорт уже выполнен. Ниже — состояние на момент выполнения; повторный импорт этого файла пропустит уже загруженные заказы.</Alert></div>}
 
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">

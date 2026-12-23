@@ -12,6 +12,7 @@ import { ensureContractReminders } from "@/lib/services/contracts";
 import { ensureCountReminders } from "@/lib/services/counts";
 import { orderScope, ORDER_STATS, OVERDUE_SQL } from "@/lib/services/orders";
 import { addDays, ROLE_LABEL, today } from "@/lib/format";
+import { settingsSections } from "@/lib/settings-sections";
 import { RETURN_DAYS } from "@/lib/warehouse/returns";
 import { btnClass } from "@/components/ui";
 import { Garland, SantaHat, Snow, SnowToggle } from "@/components/new-year";
@@ -47,7 +48,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/tasks", label: "Задачи", icon: "check", badge: c.tasks },
   ];
   if (can(u, PERMS.statsViewAll)) items.push({ href: "/analytics", label: "Аналитика", icon: "chart" });
-  if (can(u, PERMS.settingsEdit) || can(u, PERMS.importRun) || can(u, PERMS.auditView)) items.push({ href: "/settings", label: "Настройки", icon: "settings" });
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 
   const modules: ModuleKey[] = onlyWarehouse ? [] : ["purchases"];
@@ -81,6 +81,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
   // пользователи — отдельный модуль: открываются из любого модуля, без переключения
   if (can(u, PERMS.usersManage) && !onlyWarehouse) modules.push("users");
+  // настройки, журнал и удалённые — общие для всех модулей
+  const settingsItems: NavItem[] = settingsSections(u).map((s) => ({ href: `/settings/${s.key}`, label: s.label, icon: s.icon }));
+  if (settingsItems.length && !onlyWarehouse) modules.push("settings");
   const userItems: NavItem[] = [{ href: "/users", label: "Пользователи", icon: "users" }];
   const stockItems: NavItem[] = stockView
     ? [
@@ -122,6 +125,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </InModule>
           <InModule module="users">
             <NavLinks items={userItems} />
+          </InModule>
+          <InModule module="settings">
+            <NavLinks items={settingsItems} />
           </InModule>
         </>
       )}

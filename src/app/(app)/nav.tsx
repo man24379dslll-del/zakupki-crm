@@ -2,20 +2,21 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard, Undo2 } from "lucide-react";
+import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard, Undo2, FileUp, BookMarked, History, Trash2 } from "lucide-react";
 
-const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard, returns: Undo2 };
+const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard, returns: Undo2, upload: FileUp, refs: BookMarked, history: History, trash: Trash2 };
 export type NavItem = { href: string; label: string; icon: keyof typeof icons; badge?: number; badgeTone?: "red" };
 
 /** Модули программы. Новый модуль: добавить сюда, его меню — в layout.tsx, право доступа — в permissions.ts */
-export type ModuleKey = "purchases" | "stock" | "warehouse" | "users";
+export type ModuleKey = "purchases" | "stock" | "warehouse" | "users" | "settings";
 const MODULES: { key: ModuleKey; href: string; label: string; icon: keyof typeof icons }[] = [
   { key: "purchases", href: "/", label: "Закупки", icon: "cart" },
   { key: "stock", href: "/stock", label: "Остатки", icon: "boxes" },
   { key: "warehouse", href: "/warehouse", label: "Склады", icon: "warehouse" },
   { key: "users", href: "/users", label: "Пользо\u00adватели", icon: "users" }, // мягкий перенос: в полосе справа не помещается
+  { key: "settings", href: "/settings", label: "Настройки", icon: "settings" },
 ];
-const moduleOf = (path: string): ModuleKey => (["stock", "warehouse", "users"] as const).find((m) => path === `/${m}` || path.startsWith(`/${m}/`)) ?? "purchases";
+const moduleOf = (path: string): ModuleKey => (["stock", "warehouse", "users", "settings"] as const).find((m) => path === `/${m}` || path.startsWith(`/${m}/`)) ?? "purchases";
 
 /** Переключатель модулей: полоса справа, на телефоне — кнопки над меню. Один модуль — переключать нечего */
 export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMenu?: boolean }) {
@@ -23,7 +24,7 @@ export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMe
   const list = MODULES.filter((m) => allowed.includes(m.key));
   if (list.length < 2) return null;
   return (
-    <nav aria-label="Модули" className={inMenu ? "mx-2 mb-3 flex gap-1 rounded-lg bg-slate-100 p-1 lg:hidden" : "flex flex-col items-center gap-1 px-1 py-3"}>
+    <nav aria-label="Модули" className={inMenu ? "mx-2 mb-3 flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1 lg:hidden" : "flex flex-col items-center gap-1 px-1 py-3"}>
       {!inMenu && <div className="mb-1 text-[10px] font-medium text-slate-400">Модули</div>}
       {list.map((m) => {
         const Icon = icons[m.icon];

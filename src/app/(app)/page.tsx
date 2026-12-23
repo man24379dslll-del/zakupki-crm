@@ -154,7 +154,7 @@ export default async function Home() {
             </div>
             {st.tasks_overdue > 0 && <p className="mt-3 text-sm text-rose-600">Просроченных задач: {st.tasks_overdue}</p>}
           </Card>
-          <Card title="Последние действия" actions={can(u, PERMS.auditView) && <Link href="/settings?tab=audit" className="text-xs font-medium text-brand-700">журнал →</Link>}>
+          <Card title="Последние действия" actions={can(u, PERMS.auditView) && <Link href="/settings/audit" className="text-xs font-medium text-brand-700">журнал →</Link>}>
             {act.length === 0 ? <Empty>Пока пусто</Empty> : (
               <ul className="space-y-2.5">
                 {act.map((a) => (

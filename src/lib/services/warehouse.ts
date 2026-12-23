@@ -1,8 +1,8 @@
 import "server-only";
 import { and, asc, between, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
-import { logActivity, type Changes } from "@/lib/audit";
-import { today } from "@/lib/format";
+import { logActivity, PAY_LOG, type Changes } from "@/lib/audit";
+import { fmtMoney, today } from "@/lib/format";
 import { UserError } from "@/lib/forms";
 import { calcPay, DEFAULT_PLAN, DEFAULT_TARIFFS, OUTPUT_FIELDS, OUTPUT_LABEL, type OutputField, type PayResult, type Tariffs } from "@/lib/warehouse/pay";
 import { daysOf, effective, fmtCount, fmtTime, isDate, monthLabel, monthOf, parseCount, parseTime, SCHEDULE, shortDate, worksIn, type ScheduleCode } from "@/lib/warehouse/month";
@@ -222,6 +222,19 @@ export async function loadPay(month: string, tx: Tx | typeof db = db): Promise<{
   const { value: tariffs, from } = await loadTariffs(month, tx);
   const totals = await monthTotals(month, tx);
   return { rows: totals.map(({ emp, t }) => ({ emp, t, r: calcPay({ ...t }, tariffs) })), tariffs, from };
+}
+
+/** Убрать аванс или вернуть убранный. В закрытом месяце нельзя */
+export async function setAdvanceDeleted(tx: Tx, id: string, deleted: boolean, userId: string, why = "") {
+  const get = async () => (await tx.select({ a: schema.whAdvances, name: schema.whEmployees.name }).from(schema.whAdvances).innerJoin(schema.whEmployees, eq(schema.whEmployees.id, schema.whAdvances.employeeId)).where(eq(schema.whAdvances.id, id)))[0];
+  const month = (await get())?.a.month;
+  if (!month) throw new UserError("Аванс не найден");
+  await lockMonth(tx, month);
+  await assertOpen(tx, month);
+  const r = await get();
+  if (!!r.a.deletedAt === deleted) throw new UserError("Аванс уже изменил кто-то другой: обновите страницу");
+  await tx.update(schema.whAdvances).set({ deletedAt: deleted ? new Date() : null }).where(eq(schema.whAdvances.id, id));
+  await logActivity(tx, { userId, action: deleted ? "delete" : "restore", entityType: PAY_LOG, entityId: id, summary: `Склад: аванс ${deleted ? "убран" : "возвращён"} — ${r.name}, ${fmtMoney(r.a.amount, 2)} за ${monthLabel(month)}${why}` });
 }
 
 export const listAdvances = (month: string) =>

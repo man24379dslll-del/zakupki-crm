@@ -8,7 +8,7 @@ import { fdate, fnum, fstr, safe, UserError } from "@/lib/forms";
 import { today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { can, PERMS } from "@/lib/permissions";
-import { getReturn, listReturns, returnNo, used } from "@/lib/services/returns";
+import { getReturn, listReturns, returnNo, setReturnDeleted, used } from "@/lib/services/returns";
 import { isDate } from "@/lib/warehouse/month";
 import { missing, QUALITY, sameName, SCENARIO, type Quality, type Scenario } from "@/lib/warehouse/returns";
 import type { ActionResult } from "@/components/client";
@@ -112,13 +112,7 @@ export async function deleteReturnAction(_: ActionResult, fd: FormData): Promise
   return safe(async () => {
     const u = await need();
     const restore = fd.get("what") === "restore";
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('wh:returns'))`);
-      const r = await getReturn(String(fd.get("id")), tx);
-      if (!r || !!r.deletedAt !== restore) throw new UserError("Возврат уже изменил кто-то другой: обновите страницу");
-      await tx.update(schema.whReturns).set({ deletedAt: restore ? null : new Date(), version: r.version + 1 }).where(eq(schema.whReturns.id, r.id));
-      await logActivity(tx, { userId: u.id, action: restore ? "restore" : "delete", entityType: "warehouse", entityId: r.id, summary: `Склад: возврат ${returnNo(r.number)} ${restore ? "восстановлен" : "удалён"}` });
-    });
+    await db.transaction((tx) => setReturnDeleted(tx, String(fd.get("id")), !restore, u.id));
     revalidatePath("/warehouse/returns", "layout");
     return { ok: restore ? "Возврат восстановлен" : "Возврат удалён" };
   });

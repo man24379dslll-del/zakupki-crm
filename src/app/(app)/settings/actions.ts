@@ -13,6 +13,7 @@ import { putFile } from "@/lib/storage";
 import { parseWorkbook, type ColumnMapping, type SheetKind } from "@/lib/import/parser";
 import { defaultSettings, executeImport, rollbackImport } from "@/lib/import/importer";
 import { loadImport, type StoredImport } from "@/lib/import/load";
+import { restoreRecord } from "@/lib/services/trash";
 import type { ActionResult } from "@/components/client";
 
 export async function uploadImportAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -110,7 +111,7 @@ export async function rollbackImportAction(_: ActionResult, fd: FormData): Promi
     } catch (e) {
       throw new UserError((e as Error).message);
     }
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return { ok: "Импорт отменён" };
   });
 }
@@ -123,7 +124,7 @@ export async function saveSettingsAction(_: ActionResult, fd: FormData): Promise
     for (const [key, value] of [["priceWindowMode", mode], ["defaultLeadDays", lead]] as const)
       await db.insert(schema.settings).values({ key, value }).onConflictDoUpdate({ target: schema.settings.key, set: { value } });
     await logActivity(db, { userId: u.id, action: "update", entityType: "settings", entityId: "global", summary: `Настройки: окно цен «${mode === "calendar" ? "6 полных месяцев" : "скользящие 6 месяцев"}», срок поставки по умолчанию ${lead} дн.` });
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return { ok: "Сохранено" };
   });
 }
@@ -133,25 +134,16 @@ export async function restoreRecordAction(_: ActionResult, fd: FormData): Promis
     const u = await requirePerm(PERMS.deleteRecords);
     const type = String(fd.get("type"));
     const id = String(fd.get("id"));
-    const t = { order: schema.purchaseOrders, supplier: schema.suppliers, delivery: schema.deliveries, payment: schema.payments, user: schema.users, document: schema.documents, task: schema.tasks }[type];
-    if (!t) throw new UserError("Неверный тип");
-    if (type === "user" && !can(u, PERMS.usersManage)) throw new UserError("Восстановить сотрудника может тот, у кого есть право «Управлять пользователями»");
-    await db.update(t).set({ deletedAt: null } as never).where(eq(t.id, id));
-    if (type === "delivery") {
-      const [d] = await db.select().from(schema.deliveries).where(eq(schema.deliveries.id, id));
-      const { recalcOrderStatus } = await import("@/lib/services/orders");
-      await db.transaction((tx) => recalcOrderStatus(tx, d.orderId).then(() => undefined));
-    }
-    await logActivity(db, { userId: u.id, action: "restore", entityType: type, entityId: id, summary: "Запись восстановлена из удалённых" });
-    revalidatePath("/settings");
-    if (type === "user") revalidatePath("/users");
-    return { ok: type === "user" ? "Сотрудник восстановлен — он заблокирован, разблокируйте его в разделе «Пользователи»" : "Восстановлено" };
+    const { below } = await db.transaction((tx) => restoreRecord(tx, u, type, id));
+    revalidatePath("/", "layout");
+    if (type === "user") return { ok: "Сотрудник восстановлен — он заблокирован, разблокируйте его в разделе «Пользователи»" };
+    return { ok: `Восстановлено${below.length ? `. Проверьте остаток на складе, он меньше нуля: ${below.join(", ")}` : ""}` };
   });
 }
 
 // ---------- отмена действий сотрудника за день ----------
 
-/** Мягко удаляет всё, что сотрудник создал в этот день (заказы, поставки, оплаты, документы, задачи), и пересчитывает статусы */
+/** Мягко удаляет всё, что сотрудник создал в этот день во всех модулях, и пересчитывает статусы заказов */
 export async function undoUserDayAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
     const u = await requirePerm(PERMS.deleteRecords);
@@ -159,18 +151,15 @@ export async function undoUserDayAction(_: ActionResult, fd: FormData): Promise<
     const userId = String(fd.get("userId"));
     const day = String(fd.get("day"));
     const { undoPlan, applyUndo, planSize } = await import("@/lib/services/undo");
-    const n = await db.transaction(async (tx) => {
-      const plan = await undoPlan(userId, day, tx);
+    const { n, below } = await db.transaction(async (tx) => {
+      const plan = await undoPlan(userId, day, can(u, PERMS.whPay), tx);
       if (!plan) throw new UserError("Сотрудник или дата не найдены");
       const size = planSize(plan);
       if (!size) throw new UserError("Отменять нечего — за этот день у сотрудника нет созданных записей");
-      await applyUndo(tx, plan, u.id);
-      return size;
+      return { n: size, below: await applyUndo(tx, plan, u.id) };
     });
-    revalidatePath("/settings");
-    revalidatePath("/orders");
-    revalidatePath("/");
-    return { ok: `Готово: удалено записей — ${n}. Статусы заказов пересчитаны. Вернуть можно в Настройки → «Удалённые».` };
+    revalidatePath("/", "layout");
+    return { ok: `Готово: удалено записей — ${n}. Статусы заказов пересчитаны. Вернуть можно в Настройки → «Удалённые».${below.length ? ` Проверьте остаток на складе, он меньше нуля: ${below.join(", ")}` : ""}` };
   });
 }
 
@@ -212,7 +201,7 @@ export async function saveRefAction(_: ActionResult, fd: FormData): Promise<Acti
       const [c] = await db.insert(t).values(v as never).returning({ id: t.id });
       await logActivity(db, { userId: u.id, action: "create", entityType: kind, entityId: c.id, summary: `${REF_LABEL[kind]} «${name}» добавлено` });
     }
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return { ok: "Сохранено" };
   });
 }
@@ -227,7 +216,7 @@ export async function toggleRefAction(_: ActionResult, fd: FormData): Promise<Ac
     if (!r) throw new UserError("Запись не найдена");
     await db.update(t).set({ isActive: !r.isActive } as never).where(eq(t.id, r.id));
     await logActivity(db, { userId: u.id, action: "update", entityType: kind, entityId: r.id, summary: `${REF_LABEL[kind]} «${r.name}» ${r.isActive ? "скрыто" : "снова показывается"}`, changes: { "Показывать в списках": [r.isActive, !r.isActive] } });
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return { ok: r.isActive ? "Скрыто" : "Показывается" };
   });
 }
@@ -269,7 +258,7 @@ export async function mergeRefAction(_: ActionResult, fd: FormData): Promise<Act
         changes: { [REF_LABEL[kind]]: [a.name, b.name], ...Object.fromEntries(Object.entries(moved).map(([k, n]) => [k, [null, n]])) },
       });
     });
-    revalidatePath("/settings");
+    revalidatePath("/settings", "layout");
     return { ok: `«${a.name}» объединено с «${b.name}»` };
   });
 }
