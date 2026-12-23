@@ -9,7 +9,7 @@ import { byProduct, expectedTotals, filterExpected, type ExpectedLine } from "@/
 import { opt, selectOptions } from "@/lib/services/refs";
 import { addDays, fmtDate, fmtMoney, fmtQty, orderNo, today } from "@/lib/format";
 import { Badge, Card, Empty, PageHeader, Progress, Stat, Table, Tabs, Td, Th } from "@/components/ui";
-import { ExportLink, FDate, FilterBar, FSelect, pageParams, Pagination, qp, SearchInput, type SP } from "@/components/list";
+import { ExportLink, FDate, FilterBar, FSelect, pageParams, Pagination, qp, SearchInput, withQuery, type SP } from "@/components/list";
 import { ProductRows } from "./product-rows";
 
 export const metadata = { title: "Поставки" };
@@ -20,23 +20,55 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
   const tab = qp(sp, "tab") || "expected";
   const [opts, lines] = await Promise.all([selectOptions(), expectedLines(u)]);
   const d = today();
-  const t = expectedTotals(lines, d, addDays(d, 7));
   const all = can(u, PERMS.ordersViewAll);
+  // цифры в шапке — по тем же фильтрам, что и список; в журнале поиск идёт по накладным, к ожиданию он не относится
+  const f = { supplier: qp(sp, "supplier"), buyer: qp(sp, "buyer"), product: qp(sp, "product"), q: tab === "log" ? "" : qp(sp, "q").trim() };
+  const picked = [
+    { key: "supplier", label: "Поставщик", value: f.supplier && (opts.suppliers.find((x) => x.id === f.supplier)?.name ?? "выбран") },
+    { key: "product", label: "Товар", value: f.product && (opts.products.find((x) => x.id === f.product)?.name ?? "выбран") },
+    { key: "buyer", label: "Закупщик", value: f.buyer && (opts.buyers.find((x) => x.id === f.buyer)?.name ?? "выбран") },
+    { key: "q", label: "Поиск", value: f.q && `«${f.q}»` },
+  ].filter((x) => x.value);
+  const week = addDays(d, 7);
+  const total = expectedTotals(lines, d, week);
+  const t = picked.length ? expectedTotals(filterExpected(lines, f), d, week) : total;
+  const sub = (k: keyof typeof t) => (
+    <>
+      товаров: {t[k].products} · заказов: {t[k].orders}
+      {picked.length > 0 && <div className="mt-0.5 text-slate-400">без фильтра: {fmtQty(total[k].qty)} шт.</div>}
+    </>
+  );
+  const to = (tabKey: string, when: string | null = null) => withQuery("/deliveries", f, { tab: tabKey, when, ...(tabKey === "log" ? { q: null } : {}) });
   return (
     <>
       <PageHeader help={"deliveries"} title="Поставки" actions={tab === "log" ? <ExportLink entity="deliveries" sp={sp} /> : tab === "products" ? <ExportLink entity="expected" sp={sp} /> : undefined} />
+      {picked.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-slate-500">Цифры и список только по фильтру:</span>
+          {picked.map((x) => (
+            <Link key={x.key} href={withQuery("/deliveries", sp, { [x.key]: null, page: null })} title="Убрать этот фильтр" className="inline-flex items-center gap-1.5 rounded-full border border-brand-500 bg-brand-50 px-2.5 py-0.5 text-brand-900 hover:bg-white">
+              <span className="text-slate-500">{x.label}:</span> <b className="font-medium">{x.value}</b> <span aria-hidden>✕</span>
+            </Link>
+          ))}
+          {picked.length > 1 && (
+            <Link href={`/deliveries?tab=${tab}`} className="text-brand-700 hover:underline">
+              Убрать все
+            </Link>
+          )}
+        </div>
+      )}
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Stat label="Осталось получить" value={`${fmtQty(t.left.qty)} шт.`} sub={`товаров: ${t.left.products} · заказов: ${t.left.orders}`} href="/deliveries?tab=products" />
-        <Stat label="Просрочено" value={`${fmtQty(t.overdue.qty)} шт.`} sub={`товаров: ${t.overdue.products} · заказов: ${t.overdue.orders}`} href="/deliveries?tab=expected&when=overdue" tone={t.overdue.qty > 0 ? "red" : undefined} />
-        <Stat label="Ждём за 7 дней" value={`${fmtQty(t.week.qty)} шт.`} sub={`товаров: ${t.week.products} · заказов: ${t.week.orders}`} href="/deliveries?tab=expected&when=week" />
+        <Stat label="Осталось получить" value={`${fmtQty(t.left.qty)} шт.`} sub={sub("left")} href={to("products")} />
+        <Stat label="Просрочено" value={`${fmtQty(t.overdue.qty)} шт.`} sub={sub("overdue")} href={to("expected", "overdue")} tone={t.overdue.qty > 0 ? "red" : undefined} />
+        <Stat label="Ждём за 7 дней" value={`${fmtQty(t.week.qty)} шт.`} sub={sub("week")} href={to("expected", "week")} />
       </div>
       <Tabs
         base="/deliveries"
         current={tab}
         tabs={[
-          { key: "expected", label: "Ожидаемые" },
-          { key: "products", label: "По товарам" },
-          { key: "log", label: "Журнал поставок" },
+          { key: "expected", label: "Ожидаемые", href: to("expected") },
+          { key: "products", label: "По товарам", href: to("products") },
+          { key: "log", label: "Журнал поставок", href: to("log") },
         ]}
       />
       {tab === "expected" ? <Expected sp={sp} uId={u.id} all={all} opts={opts} u={u} /> : tab === "products" ? <Products sp={sp} all={all} opts={opts} lines={lines} /> : <Log sp={sp} all={all} opts={opts} u={u} />}
@@ -54,11 +86,13 @@ async function Expected({ sp, all, opts, u }: { sp: SP; uId: string; all: boolea
   if (sup) w.push(sql`o.supplier_id = ${sup}`);
   const buyer = qp(sp, "buyer");
   if (buyer) w.push(sql`o.buyer_id = ${buyer}`);
+  const product = qp(sp, "product");
+  if (product) w.push(sql`ist.product_id = ${product}`);
   const when = qp(sp, "when");
   // сроки — по каждой позиции: свой или общий срок заказа
   if (when === "overdue") w.push(sql`ist.due_date < ${d}::date`);
   if (when === "week") w.push(sql`ist.due_date BETWEEN ${d}::date AND ${addDays(d, 7)}::date`);
-  const q = qp(sp, "q");
+  const q = qp(sp, "q").trim();
   if (q) w.push(sql`(s.name ILIKE ${"%" + q + "%"} OR o.invoice_number ILIKE ${"%" + q + "%"} OR pr.name ILIKE ${"%" + q + "%"})`);
   const res = await db.execute(sql`
     WITH ${ORDER_STATS}
@@ -78,13 +112,14 @@ async function Expected({ sp, all, opts, u }: { sp: SP; uId: string; all: boolea
     <>
       <FilterBar base="/deliveries" sp={sp} keep={["tab"]}>
         <SearchInput sp={sp} placeholder="Поставщик, счёт, товар" />
-        <FSelect name="when" sp={sp} placeholder="Все сроки" options={[{ value: "overdue", label: "Просроченные" }, { value: "week", label: "На ближайшие 7 дней" }]} />
-        <FSelect searchable name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
-        {all && <FSelect searchable name="buyer" sp={sp} placeholder="Все закупщики" options={opt(opts.buyers)} />}
+        <FSelect auto name="when" sp={sp} placeholder="Все сроки" options={[{ value: "overdue", label: "Просроченные" }, { value: "week", label: "На ближайшие 7 дней" }]} />
+        <FSelect searchable auto name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />
+        <FSelect searchable auto name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
+        {all && <FSelect searchable auto name="buyer" sp={sp} placeholder="Все закупщики" options={opt(opts.buyers)} />}
       </FilterBar>
       <Card pad={false}>
         {rows.length === 0 ? (
-          <Empty>Ожидаемых поставок нет</Empty>
+          <Empty>{sup || buyer || product || when || q ? "По этому фильтру ожидаемых поставок нет" : "Ожидаемых поставок нет"}</Empty>
         ) : (
           <Table>
             <thead>
@@ -152,14 +187,14 @@ function Products({ sp, all, opts, lines }: { sp: SP; all: boolean; opts: Opts; 
   return (
     <>
       <FilterBar base="/deliveries?tab=products" sp={sp} keep={["tab"]}>
-        <SearchInput sp={sp} placeholder="Название товара" />
-        <FSelect searchable name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />
-        <FSelect searchable name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
-        {all && <FSelect searchable name="buyer" sp={sp} placeholder="Все закупщики" options={opt(opts.buyers)} />}
+        <SearchInput sp={sp} placeholder="Товар, поставщик, счёт" />
+        <FSelect searchable auto name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />
+        <FSelect searchable auto name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
+        {all && <FSelect searchable auto name="buyer" sp={sp} placeholder="Все закупщики" options={opt(opts.buyers)} />}
       </FilterBar>
       <Card pad={false}>
         {rows.length === 0 ? (
-          <Empty>{only ? `«${only}»: заказов в работе нет, ждать нечего` : "Ничего не ждём: заказов в работе нет"}</Empty>
+          <Empty>{qp(sp, "supplier") || qp(sp, "buyer") || qp(sp, "q") ? "По этому фильтру ничего не ждём" : only ? `«${only}»: заказов в работе нет, ждать нечего` : "Ничего не ждём: заказов в работе нет"}</Empty>
         ) : (
           <Table>
             <thead>
@@ -212,9 +247,9 @@ async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: 
     <>
       <FilterBar base="/deliveries?tab=log" sp={sp} keep={["tab"]}>
         <SearchInput sp={sp} placeholder="Поставщик, накладная, счёт" />
-        <FSelect searchable name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
-        <FSelect searchable name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />
-        {all && <FSelect searchable name="buyer" sp={sp} placeholder="Все закупщики" options={opt(opts.buyers)} />}
+        <FSelect searchable auto name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
+        <FSelect searchable auto name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />
+        {all && <FSelect searchable auto name="buyer" sp={sp} placeholder="Все закупщики" options={opt(opts.buyers)} />}
         <FDate name="from" sp={sp} label="с" />
         <FDate name="to" sp={sp} label="по" />
       </FilterBar>

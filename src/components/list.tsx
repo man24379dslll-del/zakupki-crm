@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { btnClass, cn } from "./ui";
+import { AutoSubmitSelect } from "./client";
 import { Combobox, type ComboOption } from "./combobox";
 
 export type SP = Record<string, string | string[] | undefined>;
@@ -32,7 +33,8 @@ export function pageParams(sp: SP, size = 50) {
 /** Фильтры: обычная GET-форма, состояние хранится в адресе (можно сохранить вид или отправить ссылку) */
 export function FilterBar({ children, base, sp, keep = [] }: { children: ReactNode; base: string; sp: SP; keep?: string[] }) {
   return (
-    <form method="get" action={base} className="mb-3 flex flex-wrap items-end gap-2">
+    // key: при переходе по ссылке поля показывают фильтр из адреса, а не прежний выбор
+    <form key={JSON.stringify(sp)} method="get" action={base} className="mb-3 flex flex-wrap items-end gap-2">
       {keep.map((k) => (qp(sp, k) ? <input key={k} type="hidden" name={k} value={qp(sp, k)} /> : null))}
       {children}
       <button type="submit" className={btnClass("secondary", "sm")}>
@@ -56,8 +58,10 @@ export function SearchInput({ sp, placeholder = "Поиск…" }: { sp: SP; pla
   );
 }
 
-export function FSelect({ name, sp, options, placeholder, className, searchable }: { name: string; sp: SP; options: ComboOption[]; placeholder: string; className?: string; searchable?: boolean }) {
-  if (searchable) return <Combobox name={name} options={options} defaultValue={qp(sp, name)} placeholder={placeholder} className={className ?? "w-full sm:w-56"} />;
+/** auto — список обновляется сразу после выбора, без кнопки «Применить» */
+export function FSelect({ name, sp, options, placeholder, className, searchable, auto }: { name: string; sp: SP; options: ComboOption[]; placeholder: string; className?: string; searchable?: boolean; auto?: boolean }) {
+  if (searchable) return <Combobox name={name} options={options} defaultValue={qp(sp, name)} placeholder={placeholder} autoSubmit={auto} className={className ?? "w-full sm:w-56"} />;
+  if (auto) return <AutoSubmitSelect name={name} defaultValue={qp(sp, name)} options={options} placeholder={placeholder} />;
   return (
     <select name={name} defaultValue={qp(sp, name)} className={cn("rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm", className)}>
       <option value="">{placeholder}</option>

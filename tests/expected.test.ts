@@ -46,4 +46,8 @@ test("Фильтры «По товарам»", () => {
   assert.equal(filterExpected(l, { supplier: "s1" })[0].product, "Альфа");
   assert.equal(filterExpected(l, { buyer: "u1", product: "a" }).length, 0);
   assert.equal(filterExpected(l, {}).length, 2);
+  // поиск — ещё по поставщику и счёту
+  const s = [line({ supplier: "ИП Ромашка" }), line({ orderId: "o2", invoiceNumber: "СЧ-77" })];
+  assert.equal(filterExpected(s, { q: "ромаш" }).length, 1);
+  assert.equal(filterExpected(s, { q: "сч-77" })[0].orderId, "o2");
 });

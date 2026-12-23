@@ -206,13 +206,13 @@ export function DL({ items }: { items: [string, ReactNode][] }) {
 }
 
 /** Вкладки как ссылки (?tab=...) — работают без JS и сохраняются в адресе */
-export function Tabs({ base, current, tabs }: { base: string; current: string; tabs: { key: string; label: string; count?: number }[] }) {
+export function Tabs({ base, current, tabs }: { base: string; current: string; tabs: { key: string; label: string; count?: number; href?: string }[] }) {
   return (
     <div className="mb-4 flex gap-1 overflow-x-auto border-b border-slate-200">
       {tabs.map((t) => (
         <Link
           key={t.key}
-          href={`${base}${base.includes("?") ? "&" : "?"}tab=${t.key}`}
+          href={t.href ?? `${base}${base.includes("?") ? "&" : "?"}tab=${t.key}`}
           scroll={false}
           className={cn(
             "whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium",

@@ -63,7 +63,8 @@ export function expectedTotals(lines: ExpectedLine[], today: string, weekEnd: st
   return { left: sum(open), overdue: sum(open.filter((l) => isOverdue(l, today))), week: sum(open.filter((l) => l.due !== null && l.due >= today && l.due <= weekEnd)) };
 }
 
+/** Поиск — по товару, поставщику и номеру счёта, как в «Ожидаемых» */
 export function filterExpected(lines: ExpectedLine[], f: { q?: string; supplier?: string; buyer?: string; product?: string }) {
   const q = f.q?.trim().toLowerCase();
-  return lines.filter((l) => (!f.supplier || l.supplierId === f.supplier) && (!f.buyer || l.buyerId === f.buyer) && (!f.product || l.productId === f.product) && (!q || l.product.toLowerCase().includes(q)));
+  return lines.filter((l) => (!f.supplier || l.supplierId === f.supplier) && (!f.buyer || l.buyerId === f.buyer) && (!f.product || l.productId === f.product) && (!q || [l.product, l.supplier, l.invoiceNumber ?? ""].some((s) => s.toLowerCase().includes(q))));
 }
