@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { can, isWarehouseRole, PERMS, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
-import { InModule, ModuleSwitcher, NavLinks, type ModuleKey, type NavItem } from "./nav";
+import { InModule, ModuleSwitcher, NavLinks, OnPage, type ModuleKey, type NavItem } from "./nav";
 import { ensureTaskReminders } from "@/lib/services/reminders";
 import { ensureContractReminders } from "@/lib/services/contracts";
 import { ensureCountReminders } from "@/lib/services/counts";
@@ -15,8 +15,8 @@ import { addDays, ROLE_LABEL, today } from "@/lib/format";
 import { settingsSections } from "@/lib/settings-sections";
 import { RETURN_DAYS } from "@/lib/warehouse/returns";
 import { btnClass } from "@/components/ui";
-import { Garland, SantaHat, Snow, SnowToggle } from "@/components/new-year";
-import { isNewYear } from "@/lib/season";
+import { Garland, NewYearBanner, SantaHat, Snow, SnowToggle } from "@/components/new-year";
+import { isNewYear, newYearGreeting } from "@/lib/season";
 
 async function counters(u: SessionUser) {
   const d = today();
@@ -186,7 +186,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </Link>
       </header>
       {ny && <Garland />}
-      <main className={`mx-auto max-w-[1400px] px-3 py-5 sm:px-6 print:max-w-none print:p-0 ${rail ? "lg:px-3 2xl:px-6" : ""}`}>{children}</main>
+      <main className={`mx-auto max-w-[1400px] px-3 py-5 sm:px-6 print:max-w-none print:p-0 ${rail ? "lg:px-3 2xl:px-6" : ""}`}>
+        {/* открытка — на первой странице каждого модуля; в «Закупках» она на главной, под приветствием */}
+        {ny &&
+          ([["stock", stockItems], ["warehouse", whItems], ["users", userItems], ["settings", settingsItems]] as const).map(([m, list]) => (
+            <OnPage key={m} href={list[0]?.href}>
+              <NewYearBanner {...newYearGreeting(today(), m)} />
+            </OnPage>
+          ))}
+        {children}
+      </main>
     </div>
   );
 }

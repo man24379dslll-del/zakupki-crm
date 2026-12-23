@@ -121,7 +121,7 @@ const fir = (x: number, base: number, h: number) => {
   return [tier(base - h, h * 0.42, w * 0.6), tier(base - h * 0.76, h * 0.42, w * 0.8), tier(base - h * 0.48, h * 0.42, w)].join(" ");
 };
 
-/** Открытка на главной: отсчёт до праздника и зимний лес */
+/** Открытка на первой странице каждого модуля: отсчёт до праздника и зимний лес */
 export function NewYearBanner({ title, text }: { title: string; text: string }) {
   return (
     <div className="relative mb-5 overflow-hidden rounded-xl bg-gradient-to-r from-[#16307f] to-[#2856e0] px-5 py-4 text-white print:hidden">

@@ -55,6 +55,11 @@ export function InModule({ module, children }: { module: ModuleKey; children: Re
   return moduleOf(usePathname()) === module ? <>{children}</> : null;
 }
 
+/** Показывает содержимое только на одной странице — первой в меню модуля */
+export function OnPage({ href, children }: { href: string | undefined; children: React.ReactNode }) {
+  return usePathname() === href ? <>{children}</> : null;
+}
+
 export function NavLinks({ items }: { items: NavItem[] }) {
   const path = usePathname();
   return (
