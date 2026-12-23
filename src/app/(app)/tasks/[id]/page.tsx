@@ -10,8 +10,8 @@ import { Alert, Badge, Card, Field, Input, PageHeader, Select, Textarea } from "
 import { ActionForm, SubmitButton, TaskStepButtons } from "@/components/client";
 import { TASK_ACTIVE, taskSteps, type TaskStatus } from "@/lib/task-flow";
 import { DocumentsBlock, HistoryBlock } from "@/components/blocks";
-import { addTaskCommentAction, setTaskStatusAction, updateTaskAction } from "../actions";
-import { MentionTextarea, PeoplePicker } from "@/components/people";
+import { addTaskCommentAction, setTaskStatusAction, setWatcherAction, updateTaskAction } from "../actions";
+import { MentionTextarea, Watchers } from "@/components/people";
 import { activePeople, canSeeTask, taskWatchers } from "@/lib/services/tasks";
 import { mentionParts } from "@/lib/mentions";
 import { PurchaseBlock } from "./purchase-block";
@@ -59,7 +59,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       <PageHeader help={t.kind === "purchase" ? "purchase-tasks" : "tasks"}
         back={{ href: "/tasks", label: "Задачи" }}
         title={<span className="flex flex-wrap items-center gap-2">{t.title} <Badge tone={TASK_STATUS_TONE[status]}>{TASK_STATUS_LABEL[status]}</Badge>{overdue && <Badge tone="red">просрочена</Badge>}</span>}
-        subtitle={`Исполнитель: ${t.assignee} · Поставил: ${t.creator} · ${fmtDateTime(t.created_at)}${watchers.length ? ` · Наблюдают: ${watchers.map((w) => w.name).join(", ")}` : ""}`}
+        subtitle={`Исполнитель: ${t.assignee} · Поставил: ${t.creator} · ${fmtDateTime(t.created_at)}`}
       />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
@@ -71,6 +71,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
               {t.supplier_id && <Link className="text-brand-700 hover:underline" href={`/suppliers/${t.supplier_id}`}>{t.supplier}</Link>}
               {t.order_id && <Link className="text-brand-700 hover:underline" href={`/orders/${t.order_id}`}>Заказ {orderNo(Number(t.order_number))}</Link>}
             </div>
+            {(canEdit || watchers.length > 0) && (
+              <Watchers taskId={id} watchers={watchers} people={people.filter((p) => p.id !== t.assignee_id && p.id !== t.creator_id)} action={canEdit ? setWatcherAction : undefined} />
+            )}
             {(hint || steps.length > 0) && (
               <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
                 {hint && <p className="text-sm text-slate-600">{hint}</p>}
@@ -115,10 +118,6 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                 <Field label="Название"><Input name="title" defaultValue={t.title!} /></Field>
                 <Field label="Описание"><Textarea name="description" defaultValue={t.description ?? ""} /></Field>
                 <Field label="Исполнитель"><Select searchable name="assigneeId" defaultValue={t.assignee_id!} options={opt(opts.buyers)} /></Field>
-                <div>
-                  <span className="mb-1 block text-xs font-medium text-slate-600">Наблюдатели</span>
-                  <PeoplePicker key={watchers.map((w) => w.id).join()} name="watcherId" people={people.filter((p) => p.id !== t.assignee_id && p.id !== t.creator_id)} defaultValue={watchers} />
-                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <Field label="Срок"><Input type="date" name="dueDate" defaultValue={dueLocal[0]} /></Field>
                   <Field label="Время"><Input type="time" name="dueTime" defaultValue={dueLocal[1]} /></Field>

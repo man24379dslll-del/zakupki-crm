@@ -155,22 +155,29 @@ export async function updateTaskAction(_: ActionResult, fd: FormData): Promise<A
       .update(schema.tasks)
       .set({ title, description: fstr(fd.get("description")), assigneeId, dueDate, priority, remindedAt: changes["Срок"] ? null : t.remindedAt, ...(reassigned ? { status: "NEW" as const, startedAt: null, submittedAt: null } : {}) })
       .where(eq(schema.tasks.id, t.id));
-    // наблюдатели: меняем только то, что поменяли в форме, — кого тем временем позвали через @, не трогаем
-    const before = await taskWatchers(t.id);
-    const now = fd.getAll("watcherId").map(String);
-    const was = fd.getAll("watcherIdWas").map(String);
-    const ref = { id: t.id, title, assigneeId, creatorId: t.creatorId };
-    // новый исполнитель и так видит задачу
-    await removeWatchers(db, t.id, [...was.filter((x) => !now.includes(x)), assigneeId]);
-    const added = await addWatchers(db, ref, now.filter((x) => !was.includes(x)), u.id);
-    const after = await taskWatchers(t.id);
-    const names = (l: { name: string }[]) => l.map((p) => p.name).join(", ") || null;
-    if (names(before) !== names(after)) changes["Наблюдатели"] = [names(before), names(after)];
+    // новый исполнитель и так видит задачу — из наблюдателей его убираем
+    await removeWatchers(db, t.id, [assigneeId]);
     await logActivity(db, { userId: u.id, action: "update", entityType: "task", entityId: t.id, summary: "Задача изменена", changes });
-    await notifyWatchersAdded(db, ref, added, u);
     if (assigneeId !== t.assigneeId) await notify(db, { userId: assigneeId, type: "task_new", title: `Вам передана задача: ${title}`, body: "Откройте задачу и нажмите «Взять в работу»", link: `/tasks/${t.id}` });
     revalidatePath(`/tasks/${t.id}`);
     return { ok: "Сохранено" };
+  });
+}
+
+/** Добавить или убрать наблюдателя — сразу, без сохранения всей задачи (постановщик или руководитель) */
+export async function setWatcherAction(taskId: string, userId: string, on: boolean): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await requireUser();
+    const t = await loadTask(String(taskId));
+    if (t.creatorId !== u.id && !can(u, PERMS.tasksAssign)) throw new UserError("Менять наблюдателей может постановщик или руководитель");
+    const names = (l: { name: string }[]) => l.map((p) => p.name).join(", ") || null;
+    const before = await taskWatchers(t.id);
+    const added = on ? await addWatchers(db, t, [String(userId)], u.id) : [];
+    if (!on) await removeWatchers(db, t.id, [String(userId)]);
+    const after = await taskWatchers(t.id);
+    if (names(before) !== names(after)) await logActivity(db, { userId: u.id, action: "update", entityType: "task", entityId: t.id, summary: on ? "Добавлен наблюдатель" : "Убран наблюдатель", changes: { Наблюдатели: [names(before), names(after)] } });
+    await notifyWatchersAdded(db, t, added, u);
+    revalidatePath(`/tasks/${t.id}`);
   });
 }
 
