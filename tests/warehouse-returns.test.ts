@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { expenses, missing, returnState, sameName } from "../src/lib/warehouse/returns";
-import { effectivePerms, PERM_GROUPS, PERMS, ROLE_DEFAULTS } from "../src/lib/permissions";
+import { effectivePerms, isWarehouseRole, PERM_GROUPS, PERMS, ROLE_DEFAULTS } from "../src/lib/permissions";
 
 const at = (processedOn: string | null, now: string) => returnState({ receivedOn: "2026-02-27", processedOn }, now);
 
@@ -42,4 +42,11 @@ test("роль «Склад» без галочек не может ничего
   assert.deepEqual([...effectivePerms(ROLE_DEFAULTS.WAREHOUSE.perms, [PERMS.whReturns])], [PERMS.whReturns]);
   assert.ok(!ROLE_DEFAULTS.ADMIN.perms.includes(PERMS.whReturns), "возвраты — только галочкой, даже руководителю");
   assert.ok(PERM_GROUPS.some((g) => g.perms.includes(PERMS.whReturns)), "галочка есть на экране «Пользователи»");
+});
+
+test("начальник склада: весь склад без зарплаты и без закупок", () => {
+  const p = effectivePerms(ROLE_DEFAULTS.WAREHOUSE_HEAD.perms);
+  assert.deepEqual([...p].sort(), [PERMS.whGoods, PERMS.whPlan, PERMS.whReturns, PERMS.whStaff].sort());
+  assert.ok(isWarehouseRole("WAREHOUSE_HEAD") && isWarehouseRole("WAREHOUSE"));
+  assert.ok(!isWarehouseRole("ADMIN") && !isWarehouseRole("BUYER") && !isWarehouseRole("VIEWER"));
 });

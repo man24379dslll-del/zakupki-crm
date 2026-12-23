@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { can, effectivePerms, type Perm, type SessionUser } from "./permissions";
+import { can, effectivePerms, isWarehouseRole, type Perm, type SessionUser } from "./permissions";
 
 const COOKIE = "crm_session";
 const SESSION_DAYS = 14;
@@ -69,7 +69,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
 export async function requireUser(who?: "anyRole"): Promise<SessionUser> {
   const u = await getCurrentUser();
   if (!u) redirect("/login");
-  if (u.role === "WAREHOUSE" && who !== "anyRole") redirect("/warehouse");
+  if (isWarehouseRole(u.role) && who !== "anyRole") redirect("/warehouse");
   return u;
 }
 

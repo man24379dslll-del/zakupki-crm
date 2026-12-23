@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
 import { logActivity, type Changes } from "@/lib/audit";
-import { addDays, today } from "@/lib/format";
+import { addDays, fmtDateTime, today } from "@/lib/format";
 import { UserError } from "@/lib/forms";
 import { normKey } from "@/lib/normalize";
 import { COUNT_FIELDS, LINE_FIELDS, MOVE_KINDS, MOVES, fieldsOf, lineDiff, lineFields, notReceived, parseGoodsCell, type CountField, type GoodsSheet, type LineField, type Move, type MoveKind } from "@/lib/warehouse/goods";
@@ -173,6 +173,36 @@ export async function addGoods(tx: Tx, list: { name: string; category?: string |
   const have = new Set((await listGoods(tx)).map((g) => g.key));
   const fresh = list.map((g) => ({ ...g, key: normKey(g.name), createdById: userId })).filter((g) => g.key && !have.has(g.key) && have.add(g.key));
   return fresh.length ? tx.insert(schema.whGoods).values(fresh).returning() : [];
+}
+
+/** По товару уже что-то внесено: движение, пересчёт или перемещение (в том числе отменённое) */
+const USED = sql.raw(`(EXISTS (SELECT 1 FROM wh_goods_moves x WHERE x.goods_id = g.id) OR EXISTS (SELECT 1 FROM wh_goods_counts x WHERE x.goods_id = g.id) OR EXISTS (SELECT 1 FROM wh_transfer_lines x WHERE x.goods_id = g.id))`);
+
+export interface GoodsImport {
+  id: string;
+  at: string;
+  who: string | null;
+  free: number;
+  used: number;
+}
+/** Загрузки списка из Excel, которые ещё можно отменить. Товары загрузки и запись журнала созданы одной транзакцией, поэтому время у них совпадает точно */
+export async function goodsImports(tx: Tx | typeof db = db, id?: string) {
+  return (
+    await tx.execute(sql`SELECT l.id, l.created_at AS at, u.name AS who, COUNT(*) FILTER (WHERE NOT ${USED})::int AS free, COUNT(*) FILTER (WHERE ${USED})::int AS used
+      FROM activity_logs l JOIN wh_goods g ON g.created_at = l.created_at LEFT JOIN users u ON u.id = l.user_id
+      WHERE l.action = 'import' AND l.entity_type = 'warehouse' AND l.entity_id = 'goods' AND ${id ? sql`l.id = ${id}` : sql`TRUE`}
+      GROUP BY l.id, u.name HAVING COUNT(*) FILTER (WHERE NOT ${USED}) > 0 ORDER BY l.created_at DESC LIMIT 5`)
+  ).rows as unknown as GoodsImport[];
+}
+
+/** Убирает товары одной загрузки; те, по которым уже есть числа, остаются */
+export async function undoGoodsImport(tx: Tx, id: string, userId: string) {
+  await lockGoods(tx);
+  const [l] = await goodsImports(tx, id);
+  if (!l) throw new UserError("Эту загрузку уже отменили: обновите страницу");
+  const gone = (await tx.execute(sql`DELETE FROM wh_goods g USING activity_logs l WHERE l.id = ${id} AND g.created_at = l.created_at AND NOT ${USED} RETURNING g.id`)).rows.length;
+  await logActivity(tx, { userId, action: "delete", entityType: "warehouse", entityId: "goods", summary: `Склад: отменена загрузка списка товаров от ${fmtDateTime(l.at)}${l.who ? ` (${l.who})` : ""}, убрано: ${gone}${l.used ? `, осталось с внесёнными числами: ${l.used}` : ""}` });
+  return { gone, kept: l.used };
 }
 
 export async function goodsHistory(id: string) {

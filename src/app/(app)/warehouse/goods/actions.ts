@@ -9,7 +9,7 @@ import { fdate, fstr, safe, UserError } from "@/lib/forms";
 import { fmtDate, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { can, PERMS } from "@/lib/permissions";
-import { addGoods, changeTransfer, listGoods, listTransfers, lockGoods, openTransfer, receiveTransfer, saveGoodsCells, saveTransferCells, transferNo, transferTitle } from "@/lib/services/goods";
+import { addGoods, changeTransfer, listGoods, listTransfers, lockGoods, openTransfer, receiveTransfer, saveGoodsCells, saveTransferCells, transferNo, transferTitle, undoGoodsImport } from "@/lib/services/goods";
 import type { Cell } from "@/lib/services/warehouse";
 import { DIRECTION, PARTNERS, type Direction, type GoodsSheet } from "@/lib/warehouse/goods";
 import { GoodsFileError, parseGoodsBlank, parseGoodsList } from "@/lib/warehouse/goods-xlsx";
@@ -128,6 +128,18 @@ export async function importGoodsAction(_: ActionResult, fd: FormData): Promise<
     });
     refresh();
     return { ok: `Добавлено товаров: ${added}` };
+  });
+}
+
+/** Отмена загрузки списка из Excel */
+export async function undoGoodsImportAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await need();
+    const id = String(fd.get("id"));
+    if (!UUID.test(id)) throw new UserError("Загрузка не найдена");
+    const r = await db.transaction((tx) => undoGoodsImport(tx, id, u.id));
+    refresh();
+    return { ok: `Убрано товаров: ${r.gone}${r.kept ? `. Остались те, по которым уже внесены числа: ${r.kept}` : ""}` };
   });
 }
 

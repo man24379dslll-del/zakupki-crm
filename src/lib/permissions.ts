@@ -59,17 +59,22 @@ export const PERM_LABELS: Record<Perm, string> = {
 };
 
 const ALL = Object.values(PERMS) as Perm[];
-/** Модули «Остатки» и «Склады» пока тестовые: не входят ни в одну роль, даже руководителя, — только по галочке у сотрудника */
+/** Модули «Остатки» и «Склады» пока тестовые: руководителю — только по галочке. Из ролей «Склады» есть лишь у начальника склада */
 const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
 
-export type Role = "ADMIN" | "BUYER" | "VIEWER" | "WAREHOUSE";
+export type Role = "ADMIN" | "BUYER" | "VIEWER" | "WAREHOUSE" | "WAREHOUSE_HEAD";
+/** Роли склада: видят только модуль «Склады», остальное закрывает requireUser() */
+export const WAREHOUSE_ROLES = ["WAREHOUSE", "WAREHOUSE_HEAD"] as const satisfies readonly Role[];
+export const isWarehouseRole = (r: Role) => (WAREHOUSE_ROLES as readonly Role[]).includes(r);
 
 export const ROLE_DEFAULTS: Record<Role, { name: string; perms: Perm[] }> = {
   ADMIN: { name: "Администратор / Руководитель", perms: ALL.filter((p) => !BY_HAND.includes(p)) },
   BUYER: { name: "Закупщик", perms: [PERMS.ordersEdit, PERMS.suppliersEdit, PERMS.productsEdit] },
   VIEWER: { name: "Наблюдатель", perms: [] },
-  // видит только модуль «Склады» и в нём только то, что отмечено галочками; остальное закрывает requireUser()
+  // в модуле «Склады» — только то, что отмечено галочками
   WAREHOUSE: { name: "Склад", perms: [] },
+  // весь склад, кроме сумм: зарплата — отдельной галочкой
+  WAREHOUSE_HEAD: { name: "Начальник склада", perms: [PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPlan] },
 };
 
 /** Права, которые руководитель может выдать закупщику/наблюдателю дополнительно */

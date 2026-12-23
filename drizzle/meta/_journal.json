@@ -127,6 +127,13 @@
       "when": 1798021580570,
       "tag": "0017_warehouse_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798022777666,
+      "tag": "0018_warehouse_head_role",
+      "breakpoints": true
     }
   ]
 }

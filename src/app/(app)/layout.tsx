@@ -3,7 +3,7 @@ import { CalendarDays } from "lucide-react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { can, PERMS, type SessionUser } from "@/lib/permissions";
+import { can, isWarehouseRole, PERMS, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
 import { InModule, ModuleSwitcher, NavLinks, type ModuleKey, type NavItem } from "./nav";
@@ -32,8 +32,8 @@ async function counters(u: SessionUser) {
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser("anyRole");
-  // роль «Склад»: ни закупок, ни общего поиска
-  const onlyWarehouse = u.role === "WAREHOUSE";
+  // роли склада: ни закупок, ни общего поиска
+  const onlyWarehouse = isWarehouseRole(u.role);
   await Promise.all([ensureTaskReminders(u.id), ensureContractReminders(), ensureCountReminders()]);
   const c = await counters(u);
 

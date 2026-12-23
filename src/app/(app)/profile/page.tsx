@@ -1,5 +1,5 @@
 import { requireUser } from "@/lib/auth";
-import { PERM_LABELS, type Perm } from "@/lib/permissions";
+import { isWarehouseRole, PERM_LABELS, type Perm } from "@/lib/permissions";
 import { ROLE_LABEL } from "@/lib/format";
 import { changePasswordAction } from "@/app/actions/common";
 import { ActionForm, SubmitButton } from "@/components/client";
@@ -25,7 +25,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
         <Card title="Мои права">
           <ul className="list-disc space-y-1 pl-5 text-sm">
             {[...u.perms].map((p) => <li key={p}>{PERM_LABELS[p as Perm] ?? p}</li>)}
-            {u.perms.size === 0 && u.role !== "WAREHOUSE" && <li>Просмотр своих данных и справочников</li>}
+            {u.perms.size === 0 && !isWarehouseRole(u.role) && <li>Просмотр своих данных и справочников</li>}
           </ul>
         </Card>
       </div>

@@ -28,7 +28,7 @@ const money = (n: string) => numeric(n, { precision: 16, scale: 2 });
 const priceCol = (n: string) => numeric(n, { precision: 16, scale: 4 });
 
 // ---------- enums ----------
-export const roleCode = pgEnum("role_code", ["ADMIN", "BUYER", "VIEWER", "WAREHOUSE"]);
+export const roleCode = pgEnum("role_code", ["ADMIN", "BUYER", "VIEWER", "WAREHOUSE", "WAREHOUSE_HEAD"]);
 export const supplierStatus = pgEnum("supplier_status", ["NEGOTIATION", "ACTIVE", "PAUSED", "STOPPED"]);
 export const orderStatus = pgEnum("order_status", ["DRAFT", "SENT", "CONFIRMED", "AWAITING", "PARTIAL", "DELIVERED", "CANCELLED"]);
 export const paymentType = pgEnum("payment_type", ["ADVANCE", "PARTIAL", "FULL"]);

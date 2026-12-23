@@ -1,0 +1,1 @@
+ALTER TYPE "public"."role_code" ADD VALUE 'WAREHOUSE_HEAD';

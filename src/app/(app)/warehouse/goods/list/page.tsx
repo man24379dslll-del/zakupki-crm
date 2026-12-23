@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { requirePagePerm } from "@/lib/auth";
 import { PERMS } from "@/lib/permissions";
+import { fmtDateTime } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
-import { listGoods, type Goods } from "@/lib/services/goods";
+import { goodsImports, listGoods, type Goods } from "@/lib/services/goods";
 import { Badge, btnClass, Card, Empty, Field, Input, PageHeader, Table, Td, Th } from "@/components/ui";
-import { ActionForm, SubmitButton } from "@/components/client";
+import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
 import { FilterBar, qp, SearchInput, type SP } from "@/components/list";
 import { TestBadge } from "../../parts";
-import { importGoodsAction, saveGoodsAction } from "../actions";
+import { importGoodsAction, saveGoodsAction, undoGoodsImportAction } from "../actions";
 import { FileInput, Mark } from "../parts";
 
 export const metadata = { title: "Список товаров склада" };
@@ -41,7 +42,7 @@ function GoodsForm({ g, all }: { g?: Goods; all: Goods[] }) {
 export default async function GoodsListPage({ searchParams }: { searchParams: Promise<SP> }) {
   await requirePagePerm(PERMS.whGoods);
   const sp = await searchParams;
-  const all = await listGoods();
+  const [all, imports] = await Promise.all([listGoods(), goodsImports()]);
   const edit = all.find((g) => g.id === qp(sp, "id"));
   const words = normKey(qp(sp, "q")).split(" ").filter(Boolean);
   const rows = all.filter((g) => words.every((w) => g.key.includes(w)));
@@ -55,6 +56,16 @@ export default async function GoodsListPage({ searchParams }: { searchParams: Pr
           <ActionForm action={importGoodsAction} resetOnOk>
             <div className="flex flex-wrap items-center gap-2"><FileInput /><SubmitButton>Загрузить</SubmitButton></div>
           </ActionForm>
+          {imports.length > 0 && (
+            <ul className="mt-4 space-y-2 border-t border-slate-100 pt-3 text-sm text-slate-600">
+              {imports.map((i) => (
+                <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>Загружено {fmtDateTime(i.at)}{i.who && `, ${i.who}`}: {i.free + i.used}</span>
+                  <ConfirmButton action={undoGoodsImportAction} hidden={{ id: i.id }} question={`Убрать из списка товары этой загрузки: ${i.free}?${i.used ? ` Ещё ${i.used} останутся: по ним уже внесены числа.` : ""} Вернуть их можно, только загрузив файл заново`}>Отменить загрузку</ConfirmButton>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       )}
       <FilterBar base="/warehouse/goods/list" sp={sp}><SearchInput sp={sp} placeholder="Товар…" /></FilterBar>

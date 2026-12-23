@@ -2,6 +2,7 @@ import Link from "next/link";
 import { desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
+import { isWarehouseRole } from "@/lib/permissions";
 import { fmtDateTime } from "@/lib/format";
 import { markNotificationsRead } from "@/app/actions/common";
 import { Card, Empty, PageHeader, cn, btnClass } from "@/components/ui";
@@ -17,7 +18,7 @@ export default async function Notifications() {
         title="Уведомления"
         actions={
           <>
-            {u.role !== "WAREHOUSE" && <Link href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</Link>}
+            {!isWarehouseRole(u.role) && <Link href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</Link>}
             {rows.some((r) => !r.readAt) && <form action={markNotificationsRead}><button className={btnClass("secondary", "sm")}>Отметить все прочитанными</button></form>}
           </>
         }

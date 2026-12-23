@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getCurrentUser } from "@/lib/auth";
-import { can, PERMS } from "@/lib/permissions";
+import { can, isWarehouseRole, PERMS } from "@/lib/permissions";
 import { listOrders, orderScope } from "@/lib/services/orders";
 import { orderFilters, orderSort } from "@/lib/services/order-filters";
 import { supplierList } from "@/lib/services/suppliers";
@@ -16,7 +16,7 @@ import type { SP } from "@/components/list";
 export async function GET(req: Request, { params }: { params: Promise<{ entity: string }> }) {
   const u = await getCurrentUser();
   if (!u) return new Response("Требуется вход", { status: 401 });
-  if (u.role === "WAREHOUSE") return new Response("Нет доступа", { status: 403 });
+  if (isWarehouseRole(u.role)) return new Response("Нет доступа", { status: 403 });
   const { entity } = await params;
   const sp: SP = Object.fromEntries(new URL(req.url).searchParams);
   const q = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");

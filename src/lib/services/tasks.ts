@@ -10,7 +10,7 @@ type TaskRef = { id: string; title: string; assigneeId: string; creatorId: strin
 
 /** Сотрудники, которых можно позвать в задачу: все работающие, с любой ролью */
 export async function activePeople(tx: X = db): Promise<Person[]> {
-  return (await tx.execute(sql`SELECT u.id, u.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.is_active AND u.deleted_at IS NULL AND r.code <> 'WAREHOUSE' ORDER BY u.name`)).rows as unknown as Person[];
+  return (await tx.execute(sql`SELECT u.id, u.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.is_active AND u.deleted_at IS NULL AND r.code NOT IN ('WAREHOUSE','WAREHOUSE_HEAD') ORDER BY u.name`)).rows as unknown as Person[];
 }
 
 export async function taskWatchers(taskId: string, tx: X = db): Promise<Person[]> {
