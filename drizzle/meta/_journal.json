@@ -113,6 +113,13 @@
       "when": 1798016407387,
       "tag": "0015_warehouse_goods",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798017468191,
+      "tag": "0016_warehouse_transfers",
+      "breakpoints": true
     }
   ]
 }

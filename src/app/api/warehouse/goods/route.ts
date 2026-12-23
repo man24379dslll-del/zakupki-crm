@@ -1,13 +1,14 @@
 import { getCurrentUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
-import { listGoods, turnover } from "@/lib/services/goods";
-import { MOVE_KINDS, MOVES } from "@/lib/warehouse/goods";
+import { fmtDate } from "@/lib/format";
+import { getTransfer, listGoods, transferNo, transferTitle, turnover } from "@/lib/services/goods";
+import { lineFields, MOVE_KINDS, MOVES } from "@/lib/warehouse/goods";
 import { goodsBlankXlsx } from "@/lib/warehouse/goods-xlsx";
 import { isDate } from "@/lib/warehouse/month";
 import { buildXlsx, xlsxResponse } from "@/lib/xlsx";
 import { filterRows, period } from "@/app/(app)/warehouse/goods/view";
 
-/** Остатки товара за период в Excel (как на странице) или пустой бланк: ?blank=count|moves&date= */
+/** Остатки товара за период в Excel (как на странице) или пустой бланк: ?blank=count|moves&date=, ?blank=transfer&id= */
 export async function GET(req: Request) {
   const u = await getCurrentUser();
   if (!u) return new Response("Требуется вход", { status: 401 });
@@ -15,6 +16,14 @@ export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const get = (k: string) => sp.get(k) ?? "";
   const blank = get("blank");
+  if (blank === "transfer") {
+    const d = /^[0-9a-f-]{36}$/.test(get("id")) ? await getTransfer(get("id")) : null;
+    if (!d) return new Response("Перемещение не найдено", { status: 404 });
+    const by = new Map(d.lines.map((l) => [l.goodsId, { sent: l.sent, received: l.received, defect: l.defect }]));
+    // сначала то, что уже в перемещении: по нему принимают, остальное — ниже
+    const goods = (await listGoods()).filter((g) => g.isActive || by.has(g.id)).sort((a, b) => Number(by.has(b.id)) - Number(by.has(a.id)));
+    return xlsxResponse(await goodsBlankXlsx("transfer", transferNo(d.t.number), goods.map((g) => ({ ...g, values: by.get(g.id) })), `${transferTitle(d.t)}, отправлено ${fmtDate(d.t.sentOn)}`, lineFields(d.t.direction)), `Перемещение ${transferNo(d.t.number)}.xlsx`);
+  }
   if (blank) {
     const date = get("date");
     if ((blank !== "count" && blank !== "moves") || !isDate(date)) return new Response("Неверная ссылка", { status: 400 });
@@ -34,12 +43,13 @@ export async function GET(req: Request) {
         { header: "Пометка", key: "mark", width: 10 },
         q("Остаток", "good"),
         q("Брак", "bad"),
+        q("Едет к нам", "coming"),
         q("Было на начало", "start"),
         ...MOVE_KINDS.map((k) => q(MOVES[k].label, k)),
         q("Пересчёт", "adjust"),
         { header: "Считали", key: "counted", fmt: "date", width: 12 },
       ],
-      rows: rows.map((r) => ({ ...r.g, good: r.end.good, bad: r.end.defect, start: r.start.good, ...r.moves, adjust: r.adjust, counted: r.end.countedOn })),
+      rows: rows.map((r) => ({ ...r.g, good: r.end.good, bad: r.end.defect, coming: r.coming, start: r.start.good, ...r.moves, adjust: r.adjust, counted: r.end.countedOn })),
     },
   ]);
   return xlsxResponse(buf, `Остатки Балашиха ${from}—${to}.xlsx`);

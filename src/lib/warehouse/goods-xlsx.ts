@@ -2,7 +2,7 @@
 import ExcelJS from "exceljs";
 import { normKey } from "@/lib/normalize";
 import { parseQty } from "@/lib/stock/count";
-import { fieldsOf, type GoodsSheet } from "./goods";
+import { fieldsOf, MOVES, type GoodsSheet } from "./goods";
 import { isDate } from "./month";
 
 export class GoodsFileError extends Error {}
@@ -71,16 +71,19 @@ export async function parseGoodsList(buf: Buffer): Promise<ListedGoods[]> {
 }
 
 const DATE_LABEL = "Дата (не менять)";
+const DOC_LABEL = "Перемещение (не менять)";
 const ruDate = (iso: string) => iso.split("-").reverse().join(".");
+/** Подпись, для чего бланк: tag — день или номер перемещения. По ней бланк не загрузить не туда */
+const tagText = (tag: string) => `${isDate(tag) ? DATE_LABEL : DOC_LABEL} ${tag}`;
 
-/** Бланк: пересчёт или движение за день. Код товара — в скрытом столбце */
-export async function goodsBlankXlsx(kind: GoodsSheet, date: string, goods: { id: string; name: string; category: string | null }[]) {
-  const fields = Object.values(fieldsOf(kind));
+/** Бланк: пересчёт, движение за день или перемещение (tag — его номер). Код товара — в скрытом столбце */
+export async function goodsBlankXlsx(kind: GoodsSheet, tag: string, goods: { id: string; name: string; category: string | null; values?: Record<string, number | null> }[], title?: string, columns = fieldsOf(kind)) {
+  const fields = Object.values(columns);
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(kind === "count" ? "Пересчёт" : "Движение");
-  ws.getCell("A1").value = `${kind === "count" ? "Пересчёт товара на конец дня" : "Движение товара за"} ${ruDate(date)}`;
+  const ws = wb.addWorksheet(kind === "count" ? "Пересчёт" : kind === "transfer" ? "Перемещение" : "Движение");
+  ws.getCell("A1").value = title ?? `${kind === "count" ? "Пересчёт товара на конец дня" : "Движение товара за"} ${ruDate(tag)}`;
   ws.getCell("A1").font = { bold: true, size: 13 };
-  ws.getCell("A2").value = kind === "count" ? "Впишите, сколько штук на складе. Нет товара — 0. Не считали — оставьте пусто. Товар, которого нет в списке, впишите внизу." : "Впишите количество. Пустые ячейки программа не трогает. Товар, которого нет в списке, впишите внизу.";
+  ws.getCell("A2").value = kind === "count" ? "Впишите, сколько штук на складе. Нет товара — 0. Не считали — оставьте пусто. Товар, которого нет в списке, впишите внизу." : kind === "transfer" ? "«Отправлено» — по документам, «Пришло» — сколько насчитали при приёмке, вместе с браком. Не пришло — 0. Товар, которого нет в списке, впишите внизу." : "Впишите количество. Пустые ячейки программа не трогает. Товар, которого нет в списке, впишите внизу.";
   ws.getCell("A2").font = { color: { argb: "FF475569" } };
   const h = ws.getRow(4);
   h.values = ["Товар", "Категория", ...fields, "Код (не менять)"];
@@ -91,7 +94,7 @@ export async function goodsBlankXlsx(kind: GoodsSheet, date: string, goods: { id
   });
   goods.forEach((g, i) => {
     const r = ws.getRow(5 + i);
-    r.values = [g.name, g.category, ...fields.map(() => null), g.id];
+    r.values = [g.name, g.category, ...Object.keys(columns).map((f) => g.values?.[f] ?? null), g.id];
     for (let c = 3; c < 3 + fields.length; c++) r.getCell(c).border = { bottom: { style: "hair" }, left: { style: "hair" }, right: { style: "hair" } };
   });
   ws.getColumn(1).width = 58;
@@ -99,7 +102,7 @@ export async function goodsBlankXlsx(kind: GoodsSheet, date: string, goods: { id
   fields.forEach((_, i) => (ws.getColumn(3 + i).width = 14));
   ws.getColumn(3 + fields.length).hidden = true;
   ws.getColumn(4 + fields.length).hidden = true;
-  ws.getCell(1, 4 + fields.length).value = `${DATE_LABEL} ${date}`;
+  ws.getCell(1, 4 + fields.length).value = tagText(tag);
   ws.views = [{ state: "frozen", ySplit: 4, xSplit: 1 }];
   ws.pageSetup = { orientation: kind === "count" ? "portrait" : "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "4:4" };
   return Buffer.from(await wb.xlsx.writeBuffer());
@@ -113,19 +116,25 @@ export interface BlankData {
 }
 
 /** Заполненный бланк или любая таблица со столбцом «Товар» и столбцами с такими же названиями, как в программе */
-export async function parseGoodsBlank(kind: GoodsSheet, date: string, buf: Buffer, goods: { id: string; key: string }[]): Promise<BlankData> {
+export async function parseGoodsBlank(kind: GoodsSheet, tag: string, buf: Buffer, goods: { id: string; key: string }[]): Promise<BlankData> {
   const ws = await firstSheet(buf);
   for (let c = 1; c <= Math.min(40, ws.columnCount); c++) {
     const t = text(ws.getRow(1), c);
-    const d = t.startsWith(DATE_LABEL) ? t.slice(DATE_LABEL.length).trim() : "";
-    if (isDate(d) && d !== date) throw new GoodsFileError(`Это бланк за ${ruDate(d)}, а на странице открыт день ${ruDate(date)}. Выберите на странице нужный день`);
+    if ((!t.startsWith(DATE_LABEL) && !t.startsWith(DOC_LABEL)) || t === tagText(tag)) continue;
+    const d = t.slice(DATE_LABEL.length).trim();
+    if (t.startsWith(DATE_LABEL) && isDate(d) && isDate(tag)) throw new GoodsFileError(`Это бланк за ${ruDate(d)}, а на странице открыт день ${ruDate(tag)}. Выберите на странице нужный день`);
+    throw new GoodsFileError("Это бланк от другой страницы или другого перемещения. Скачайте бланк здесь и заполните его");
   }
   const h = findHeader(ws);
   const fields = fieldsOf(kind);
   const cols = Object.entries(fields).flatMap(([f, label]) => {
-    const c = h.heads.findIndex((x) => x && normKey(x) === normKey(label));
+    let c = h.heads.findIndex((x) => x && normKey(x) === normKey(label));
+    // в накладных обычно один столбец «Количество»
+    if (c < 0 && kind === "transfer" && f === "sent") c = h.heads.findIndex((x) => /^(количество|кол-во)/.test(x));
     return c > 0 ? [[f, c] as const] : [];
   });
+  const foreign = kind === "moves" ? [MOVES.income.label, MOVES.sent.label].map((l) => h.heads.findIndex((x) => x && normKey(x) === normKey(l))).filter((c) => c > 0) : [];
+  if (!cols.length && foreign.length) throw new GoodsFileError("Приход и отправку на другие склады вносят на странице «Перемещения»");
   if (!cols.length) throw new GoodsFileError(`В файле нет ни одного из столбцов: ${Object.values(fields).map((l) => `«${l}»`).join(", ")}`);
   const idCol = h.heads.findIndex((x) => x.startsWith("код (не менять)"));
   const byId = new Set(goods.map((g) => g.id));
@@ -138,11 +147,12 @@ export async function parseGoodsBlank(kind: GoodsSheet, date: string, buf: Buffe
     const name = text(r, h.name).slice(0, 300);
     const code = idCol > 0 ? text(r, idCol) : "";
     const id = byId.has(code) ? code : byKey.get(normKey(name));
+    if (foreign.some((c) => Number(plain(r.getCell(c).value)) > 0)) throw new GoodsFileError(`В файле заполнены «${MOVES.income.label}» или «${MOVES.sent.label}». Их вносят на странице «Перемещения»: уберите эти столбцы из файла`);
     const vals: Record<string, number> = {};
     for (const [f, c] of cols) {
       const q = parseQty(plain(r.getCell(c).value));
       if (q === "bad" || (q !== null && q > 999_999)) errors.push(`строка ${i}${name ? ` («${name}»)` : ""}, ${fields[f]}: нужно целое число от 0`);
-      else if (q !== null && (kind === "count" || q > 0)) vals[f] = q;
+      else if (q !== null && (kind !== "moves" || q > 0)) vals[f] = q;
     }
     if (!Object.keys(vals).length || /^(итого|всего)$/i.test(name)) continue;
     if (id) for (const [f, q] of Object.entries(vals)) sums.set(`${id}|${f}`, (sums.get(`${id}|${f}`) ?? 0) + q);

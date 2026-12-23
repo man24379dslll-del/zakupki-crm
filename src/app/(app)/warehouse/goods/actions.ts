@@ -1,16 +1,17 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AccessError, getCurrentUser } from "@/lib/auth";
 import { diff, logActivity } from "@/lib/audit";
 import { fdate, fstr, safe, UserError } from "@/lib/forms";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { can, PERMS } from "@/lib/permissions";
-import { addGoods, listGoods, lockGoods, saveGoodsCells } from "@/lib/services/goods";
+import { addGoods, changeTransfer, listGoods, listTransfers, lockGoods, openTransfer, receiveTransfer, saveGoodsCells, saveTransferCells, transferNo, transferTitle } from "@/lib/services/goods";
 import type { Cell } from "@/lib/services/warehouse";
-import type { GoodsSheet } from "@/lib/warehouse/goods";
+import { DIRECTION, PARTNERS, type Direction, type GoodsSheet } from "@/lib/warehouse/goods";
 import { GoodsFileError, parseGoodsBlank, parseGoodsList } from "@/lib/warehouse/goods-xlsx";
 import { isDate } from "@/lib/warehouse/month";
 import type { ActionResult } from "@/components/client";
@@ -27,8 +28,12 @@ async function need() {
 const refresh = () => revalidatePath("/warehouse/goods", "layout");
 const kindOf = (fd: FormData): GoodsSheet => {
   const k = fd.get("kind");
-  if (k !== "moves" && k !== "count") throw new UserError("Неизвестная таблица");
+  if (k !== "moves" && k !== "count" && k !== "transfer") throw new UserError("Неизвестная таблица");
   return k;
+};
+const idOf = (v: unknown) => {
+  if (typeof v !== "string" || !UUID.test(v)) throw new UserError("Перемещение не найдено");
+  return v;
 };
 const some = (list: string[], n = 10) => list.slice(0, n).join("\n") + (list.length > n ? `\n… и ещё ${list.length - n}` : "");
 const belowText = (below: string[] = []) => (below.length ? `. Проверьте: остаток меньше нуля — ${below.slice(0, 3).join("; ")}${below.length > 3 ? ` и ещё ${below.length - 3}` : ""}` : "");
@@ -45,7 +50,9 @@ export async function saveGoodsSheetAction(_: ActionResult, fd: FormData): Promi
       throw new UserError("Таблица устарела: обновите страницу и повторите");
     }
     if (!cells.length) return { ok: "Всё уже сохранено" };
-    const r = await db.transaction((tx) => saveGoodsCells(tx, kind, cells[0].c.split("|")[0], cells, u.id, fd.get("confirm") === "1"));
+    const scope = cells[0].c.split("|")[0];
+    const force = fd.get("confirm") === "1";
+    const r = await db.transaction((tx) => (kind === "transfer" ? saveTransferCells(tx, idOf(scope), cells, u.id, force) : saveGoodsCells(tx, kind, scope, cells, u.id, force)));
     if ("conflicts" in r) return { needConfirm: `Пока вы вводили, эти ячейки изменил кто-то другой:\n${some(r.conflicts)}\n\nПоставить ваши значения?` };
     refresh();
     return { ok: r.saved ? `Сохранено: ${r.saved}${belowText(r.below)}` : "Всё уже сохранено" };
@@ -69,31 +76,34 @@ async function read<T>(fn: () => Promise<T>): Promise<T> {
 /** Откатывает транзакцию и возвращает вопрос пользователю */
 class Ask extends Error {}
 
-/** Заполненный бланк: движение за день или пересчёт. Пустые ячейки ничего не меняют */
+/** Заполненный бланк: движение за день, пересчёт или перемещение. Пустые ячейки ничего не меняют */
 export async function uploadBlankAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
     const u = await need();
     const kind = kindOf(fd);
-    const date = fdate(fd.get("date"));
-    if (!isDate(date)) throw new UserError("Укажите день");
+    // куда вносим: день или перемещение
+    const scope = kind === "transfer" ? idOf(fd.get("id")) : fdate(fd.get("date"));
+    if (!scope || (kind !== "transfer" && !isDate(scope))) throw new UserError("Укажите день");
     const buf = await upload(fd);
     const ok = fd.get("confirm") === "1";
     try {
       const res = await db.transaction(async (tx) => {
         await lockGoods(tx);
-        const data = await read(async () => parseGoodsBlank(kind, date, buf, await listGoods(tx)));
+        const doc = kind === "transfer" ? (await openTransfer(tx, scope)).t : null;
+        const data = await read(async () => parseGoodsBlank(kind, doc ? transferNo(doc.number) : scope, buf, await listGoods(tx)));
+        if (doc?.direction === "out" && (data.cells.some((c) => c.field === "defect") || data.unknown.some((x) => "defect" in x.values))) throw new UserError("Брак отмечают только в перемещениях к нам: очистите этот столбец в файле");
         const ask: string[] = [];
         if (data.unknown.length && !ok) ask.push(`Этих товаров нет в списке, они будут добавлены:\n${some(data.unknown.map((x) => x.name))}`);
         const added = ok && data.unknown.length ? await addGoods(tx, data.unknown, u.id) : [];
-        const cells: Cell[] = data.cells.map((c) => ({ e: c.goodsId, c: `${date}|${c.field}`, was: "", now: String(c.qty) }));
-        for (const g of added) for (const [f, q] of Object.entries(data.unknown.find((x) => normKey(x.name) === g.key)!.values)) cells.push({ e: g.id, c: `${date}|${f}`, was: "", now: String(q) });
-        const r = await saveGoodsCells(tx, kind, date, cells, u.id, ok);
-        if ("conflicts" in r) ask.push(`За этот день уже внесены другие числа:\n${some(r.conflicts)}`);
+        const cells: Cell[] = data.cells.map((c) => ({ e: c.goodsId, c: `${scope}|${c.field}`, was: "", now: String(c.qty) }));
+        for (const g of added) for (const [f, q] of Object.entries(data.unknown.find((x) => normKey(x.name) === g.key)!.values)) cells.push({ e: g.id, c: `${scope}|${f}`, was: "", now: String(q) });
+        const r = kind === "transfer" ? await saveTransferCells(tx, scope, cells, u.id, ok) : await saveGoodsCells(tx, kind, scope, cells, u.id, ok);
+        if ("conflicts" in r) ask.push(`${doc ? "Здесь" : "За этот день"} уже внесены другие числа:\n${some(r.conflicts)}`);
         if (ask.length) throw new Ask(`${ask.join("\n\n")}\n\nПродолжить?`);
         return { saved: "saved" in r ? r.saved : 0, below: r.below, added: added.length };
       });
       refresh();
-      return { ok: (res.saved ? `Загружено за ${fmtDate(date)}: ${res.saved}` : "Всё это уже внесено") + (res.added ? `, новых товаров: ${res.added}` : "") + belowText(res.below) };
+      return { ok: (res.saved ? `Загружено${kind === "transfer" ? "" : ` за ${fmtDate(scope)}`}: ${res.saved}` : "Всё это уже внесено") + (res.added ? `, новых товаров: ${res.added}` : "") + belowText(res.below) };
     } catch (e) {
       if (e instanceof Ask) return { needConfirm: e.message };
       throw e;
@@ -153,4 +163,76 @@ export async function saveGoodsAction(_: ActionResult, fd: FormData): Promise<Ac
   });
   refresh();
   return res;
+}
+
+// ---------- перемещения ----------
+/** Реквизиты перемещения. Склад пишем одинаково: «озон» и «ОЗОН» — это один склад */
+async function header(fd: FormData) {
+  const direction = fd.get("direction");
+  if (typeof direction !== "string" || !Object.hasOwn(DIRECTION, direction)) throw new UserError("Выберите, куда едет товар");
+  const typed = fstr(fd.get("partner"))?.replace(/\s+/g, " ").slice(0, 100);
+  if (!typed) throw new UserError("Укажите другой склад");
+  const known = [...PARTNERS, ...(await listTransfers()).map((x) => x.t.partner)];
+  const partner = known.find((p) => normKey(p) === normKey(typed)) ?? typed;
+  const sentOn = fdate(fd.get("sentOn"));
+  if (!isDate(sentOn ?? "")) throw new UserError("Укажите день отправки");
+  if (sentOn! > today()) throw new UserError("День отправки ещё не наступил");
+  return { direction: direction as Direction, partner, sentOn: sentOn!, note: fstr(fd.get("note"))?.slice(0, 500) ?? null };
+}
+
+export async function createTransferAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await need();
+    const value = await header(fd);
+    const id = await db.transaction(async (tx) => {
+      const [t] = await tx.insert(schema.whTransfers).values({ ...value, createdById: u.id }).returning();
+      await logActivity(tx, { userId: u.id, action: "create", entityType: "warehouse", entityId: t.id, summary: `Склад: создано перемещение ${transferTitle(t)}` });
+      return t.id;
+    });
+    refresh();
+    redirect(`/warehouse/goods/transfers/${id}`);
+  });
+}
+
+export async function editTransferAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await need();
+    const id = idOf(fd.get("id"));
+    const value = await header(fd);
+    const res = await db.transaction(async (tx) => {
+      const { t, lines } = await openTransfer(tx, id);
+      if (value.direction === "out" && lines.some((l) => l.defect)) throw new UserError("В перемещении отмечен брак. Уберите его из таблицы, потом меняйте направление");
+      const names = (x: typeof value) => ({ ...x, direction: DIRECTION[x.direction] });
+      const changes = diff(names(t), names(value), { direction: "Куда", partner: "Другой склад", sentOn: "Отправлено", note: "Примечание" });
+      if (!Object.keys(changes).length) return "Изменений нет";
+      await tx.update(schema.whTransfers).set(value).where(eq(schema.whTransfers.id, id));
+      await logActivity(tx, { userId: u.id, action: "update", entityType: "warehouse", entityId: id, summary: `Склад: ${transferTitle({ ...t, ...value })}, изменены реквизиты`, changes });
+      return "Сохранено";
+    });
+    refresh();
+    return { ok: res };
+  });
+}
+
+export async function receiveTransferAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await need();
+    const id = idOf(fd.get("id"));
+    const r = await db.transaction((tx) => receiveTransfer(tx, id, fdate(fd.get("receivedOn")) ?? "", u.id, fd.get("confirm") === "1"));
+    if ("ask" in r) return { needConfirm: `Не указано, сколько пришло (товаров: ${r.ask.length}):\n${some(r.ask)}\n\nСчитать, что пришло столько же, сколько отправлено?` };
+    refresh();
+    return { ok: r.diff ? `Принято. Не сошлось товаров: ${r.diff}` : "Принято, всё сошлось" };
+  });
+}
+
+export async function changeTransferAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await need();
+    const id = idOf(fd.get("id"));
+    const what = fd.get("what");
+    if (what !== "unreceive" && what !== "cancel" && what !== "restore") throw new UserError("Неизвестное действие");
+    const below = await db.transaction((tx) => changeTransfer(tx, id, what, u.id));
+    refresh();
+    return { ok: { unreceive: "Приёмка отменена", cancel: "Перемещение отменено", restore: "Перемещение возвращено" }[what] + belowText(below) };
+  });
 }

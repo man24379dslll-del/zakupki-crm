@@ -853,6 +853,39 @@ export const whGoodsCounts = pgTable(
   (t) => [primaryKey({ columns: [t.goodsId, t.date] }), index("wh_goods_counts_date_idx").on(t.date)],
 );
 
+/// перемещение между Балашихой и другим складом. Принято — есть received_on; отменено — deleted_at
+export const whTransfers = pgTable(
+  "wh_transfers",
+  {
+    id: id(),
+    number: serial("number").notNull().unique(),
+    /// in — к нам, out — от нас
+    direction: text("direction").$type<"in" | "out">().notNull(),
+    /// другой склад: РЦ, ВБ, ОЗОН…
+    partner: text("partner").notNull(),
+    sentOn: date("sent_on").notNull(),
+    receivedOn: date("received_on"),
+    note: text("note"),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: created(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [index("wh_transfers_sent_idx").on(t.sentOn)],
+);
+
+/// строки перемещения, штук; null — не указано (это не ноль). defect — сколько из пришедшего испорчено
+export const whTransferLines = pgTable(
+  "wh_transfer_lines",
+  {
+    transferId: uuid("transfer_id").notNull().references(() => whTransfers.id),
+    goodsId: uuid("goods_id").notNull().references(() => whGoods.id),
+    sent: integer("sent"),
+    received: integer("received"),
+    defect: integer("defect"),
+  },
+  (t) => [primaryKey({ columns: [t.transferId, t.goodsId] }), index("wh_transfer_lines_goods_idx").on(t.goodsId)],
+);
+
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),

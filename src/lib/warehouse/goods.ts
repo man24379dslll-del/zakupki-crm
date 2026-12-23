@@ -1,7 +1,7 @@
 /** Учёт товара на складе Балашихи. Чистые функции, покрыты тестами */
 import { parseCount } from "./month";
 
-export type GoodsSheet = "moves" | "count";
+export type GoodsSheet = "moves" | "count" | "transfer";
 
 /**
  * Виды движения. good и defect — как меняются годный остаток и брак на складе.
@@ -18,13 +18,24 @@ export const MOVES = {
 export type MoveKind = keyof typeof MOVES;
 export const MOVE_KINDS = Object.keys(MOVES) as MoveKind[];
 
+/** Что вносят в «Движении за день»: приход и отправку на другие склады ведут «Перемещения» */
+export const DAY_KINDS: MoveKind[] = ["shipped", "returned", "defect", "scrapped"];
+
 export const COUNTS = { qty: "Годный, шт.", defect: "Брак, шт." } as const;
 export type CountField = keyof typeof COUNTS;
 export const COUNT_FIELDS = Object.keys(COUNTS) as CountField[];
 
-export const fieldsOf = (s: GoodsSheet): Record<string, string> => (s === "count" ? COUNTS : Object.fromEntries(MOVE_KINDS.map((k) => [k, MOVES[k].label])));
+export const LINES = { sent: "Отправлено", received: "Пришло", defect: "Из них брак" } as const;
+export type LineField = keyof typeof LINES;
+export const LINE_FIELDS = Object.keys(LINES) as LineField[];
 
-/** Ячейка: в пересчёте пусто — «не считали» (null), 0 — «товара нет»; в движении пусто и 0 — одно и то же. Ошибка — undefined */
+/** Столбцы перемещения: брак отмечают только у себя, на чужом складе это их учёт */
+export const lineFields = (d: Direction): Record<string, string> => (d === "in" ? LINES : { sent: LINES.sent, received: LINES.received });
+
+/** Столбцы таблицы ввода и бланка */
+export const fieldsOf = (s: GoodsSheet): Record<string, string> => (s === "count" ? COUNTS : s === "transfer" ? LINES : Object.fromEntries(DAY_KINDS.map((k) => [k, MOVES[k].label])));
+
+/** Ячейка: в пересчёте и перемещении пусто — «не считали» (null), 0 — «товара нет»; в движении пусто и 0 — одно и то же. Ошибка — undefined */
 export function parseGoodsCell(s: GoodsSheet, v: string): { text: string; value: number | null } | undefined {
   if (!v.trim()) return { text: "", value: null };
   const n = parseCount(v);
@@ -84,4 +95,30 @@ export function ledger(moves: Move[], counts: Count[]): LedgerDay[] {
     }
     return { date, moves: day, good, defect, count, goodDiff, defectDiff };
   });
+}
+
+// ---------- перемещения ----------
+export const DIRECTION = { in: "К нам", out: "От нас" } as const;
+export type Direction = keyof typeof DIRECTION;
+/** Подсказки названий складов — из таблицы склада */
+export const PARTNERS = ["РЦ", "ВБ", "ОЗОН", "СД МСК", "Сергиев Посад"];
+
+export interface Line {
+  sent: number | null;
+  received: number | null;
+  defect: number | null;
+}
+/** Пришло минус отправлено; null — ещё не указали, сколько пришло */
+export const lineDiff = (l: Line) => (l.received === null ? null : l.received - (l.sent ?? 0));
+/** Отправлено, но не указано, сколько пришло: такую строку принять нельзя */
+export const notReceived = <T extends Line>(lines: T[]) => lines.filter((l) => l.sent && l.received === null);
+
+/** Как перемещение меняет остаток: к нам — в день приёмки и на столько, сколько пришло; от нас — в день отправки */
+export function transferMoves(t: { direction: Direction; sentOn: string; receivedOn: string | null }, l: Line): Move[] {
+  if (t.direction === "out") return l.sent ? [{ date: t.sentOn, kind: "sent", qty: l.sent }] : [];
+  if (!t.receivedOn) return [];
+  const out: Move[] = [];
+  if (l.received) out.push({ date: t.receivedOn, kind: "income", qty: l.received });
+  if (l.defect) out.push({ date: t.receivedOn, kind: "defect", qty: l.defect });
+  return out;
 }

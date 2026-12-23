@@ -20,9 +20,12 @@ export interface SheetCol {
   weekend?: boolean;
 }
 type Edit = { was: string; now: string };
-const GOODS: string[] = ["moves", "count"] satisfies GoodsSheet[];
+const GOODS: string[] = ["moves", "count", "transfer"] satisfies GoodsSheet[];
 /** столько строк рисуем сразу: с полями на все 500 товаров ввод заметно тормозит */
 const FIRST = 100;
+
+/** Где во вкладке лежит несохранённое */
+export const draftStore = (kind: string, draftKey: string) => `wh:${kind}:${draftKey}`;
 
 const CODE_TONE: Record<string, string> = { Р: "bg-emerald-50 text-emerald-800", В: "bg-slate-100 text-slate-500", О: "bg-blue-50 text-blue-700", Б: "bg-rose-50 text-rose-700" };
 
@@ -82,17 +85,17 @@ export function Sheet({
   const [hideMsg, setHideMsg] = useState(false);
   const table = useRef<HTMLTableElement>(null);
   const lockedSet = useMemo(() => new Set(locked), [locked]);
-  const store = `wh:${kind}:${draftKey}`;
+  const store = draftStore(kind, draftKey);
   const isTime = kind === "timesheet";
   const isCode = kind === "schedule";
-  const isCount = kind === "count";
+  const isCount = kind === "count" || kind === "transfer";
   const [find, setFind] = useState("");
   const [onlyFilled, setOnlyFilled] = useState(false);
   const [all, setAll] = useState(false);
   const parse = isTime ? parseTime : parseCount;
   const norm = (v: string) => {
     if (isCode) return v;
-    // пересчёт: пусто — «не считали», ноль — «товара нет»
+    // пересчёт и перемещение: пусто — «не считали», ноль — «товара нет»
     if (isCount && !v.trim()) return "";
     const n = parse(v);
     if (isCount && n !== null) return String(n);

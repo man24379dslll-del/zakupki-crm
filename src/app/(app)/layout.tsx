@@ -55,7 +55,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (can(u, PERMS.whGoods))
     whItems.push(
       { href: "/warehouse/goods", label: "Остатки товара", icon: "boxes" },
-      { href: "/warehouse/goods/moves", label: "Движение за день", icon: "truck" },
+      { href: "/warehouse/goods/moves", label: "Движение за день", icon: "send" },
+      { href: "/warehouse/goods/transfers", label: "Перемещения", icon: "truck" },
       { href: "/warehouse/goods/count", label: "Пересчёт", icon: "count" },
       { href: "/warehouse/goods/list", label: "Список товаров", icon: "box" },
     );

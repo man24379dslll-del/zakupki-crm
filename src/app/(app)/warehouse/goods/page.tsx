@@ -24,6 +24,7 @@ export default async function GoodsPage({ searchParams }: { searchParams: Promis
   const opts = (k: "category" | "channel") => [...new Set(all.flatMap((r) => (r.g[k] ? [r.g[k]] : [])))].sort((a, b) => a.localeCompare(b, "ru")).map((v) => ({ value: v, label: v }));
   const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((a, r) => a + f(r), 0);
   const adjusted = rows.some((r) => r.adjust);
+  const coming = rows.some((r) => r.coming);
   const header = (
     <PageHeader
       help="wh-goods"
@@ -62,7 +63,7 @@ export default async function GoodsPage({ searchParams }: { searchParams: Promis
           <Table>
             <thead>
               <tr>
-                <Th>Товар</Th><Th right>Остаток</Th><Th right>Брак</Th><Th right>Было {fmtDate(from).slice(0, 5)}</Th>
+                <Th>Товар</Th><Th right>Остаток</Th><Th right>Брак</Th>{coming && <Th right>Едет к нам</Th>}<Th right>Было {fmtDate(from).slice(0, 5)}</Th>
                 {MOVE_KINDS.map((k) => <Th key={k} right>{MOVES[k].label}</Th>)}
                 {adjusted && <Th right>Пересчёт</Th>}
                 <Th right>Считали</Th>
@@ -77,6 +78,7 @@ export default async function GoodsPage({ searchParams }: { searchParams: Promis
                   </Td>
                   <Td right className="font-semibold"><Qty n={r.end.good} /></Td>
                   <Td right><Qty n={r.end.defect} /></Td>
+                  {coming && <Td right>{r.coming ? fmtQty(r.coming) : "—"}</Td>}
                   <Td right><Qty n={r.start.good} /></Td>
                   {MOVE_KINDS.map((k) => <Td key={k} right>{r.moves[k] ? fmtQty(r.moves[k]) : "—"}</Td>)}
                   {adjusted && <Td right>{r.adjust ? `${r.adjust > 0 ? "+" : ""}${fmtQty(r.adjust)}` : "—"}</Td>}
@@ -87,6 +89,7 @@ export default async function GoodsPage({ searchParams }: { searchParams: Promis
                 <Td>Итого: {rows.length}</Td>
                 <Td right>{fmtQty(sum((r) => r.end.good))}</Td>
                 <Td right>{fmtQty(sum((r) => r.end.defect))}</Td>
+                {coming && <Td right>{fmtQty(sum((r) => r.coming))}</Td>}
                 <Td right>{fmtQty(sum((r) => r.start.good))}</Td>
                 {MOVE_KINDS.map((k) => <Td key={k} right>{fmtQty(sum((r) => r.moves[k]))}</Td>)}
                 {adjusted && <Td right>{fmtQty(sum((r) => r.adjust))}</Td>}

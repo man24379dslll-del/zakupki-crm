@@ -19,7 +19,7 @@ export function filterRows(rows: TurnoverRow[], f: { q: string; category: string
   const words = normKey(f.q).split(" ").filter(Boolean);
   return rows.filter((r) => {
     if (words.some((w) => !r.g.key.includes(w)) || (f.category && r.g.category !== f.category) || (f.channel && r.g.channel !== f.channel)) return false;
-    const live = !!r.end.good || !!r.end.defect || !!r.start.good || !!r.start.defect || MOVE_KINDS.some((k) => r.moves[k]);
+    const live = !!r.end.good || !!r.end.defect || !!r.start.good || !!r.start.defect || !!r.coming || MOVE_KINDS.some((k) => r.moves[k]);
     if (f.show === "all") return r.g.isActive || live;
     if (f.show === "minus") return r.end.good < 0 || r.end.defect < 0;
     if (f.show === "defect") return r.end.defect !== 0;
