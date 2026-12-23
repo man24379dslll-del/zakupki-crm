@@ -10,7 +10,9 @@ import { fnum, fstr, safe, UserError } from "@/lib/forms";
 import { fmtQty, orderNo, TASK_STATUS_LABEL, PRIORITY_LABEL } from "@/lib/format";
 import { assertOrderAccess } from "@/lib/services/orders";
 import { linkOrderToTask, purchaseTask } from "@/lib/services/purchase-tasks";
-import { stepNotice, stepTarget, TASK_OPEN, TASK_STEPS, taskSteps, type TaskStep } from "@/lib/task-flow";
+import { activePeople, addWatchers, canSeeTask, notifyWatchersAdded, removeWatchers, taskWatchers } from "@/lib/services/tasks";
+import { findMentions } from "@/lib/mentions";
+import { stepNotice, stepTarget, TASK_OPEN, TASK_STEPS, taskSteps, watcherNotice, type TaskStep } from "@/lib/task-flow";
 import type { ActionResult } from "@/components/client";
 
 type TP = (typeof schema.taskPriority.enumValues)[number];
@@ -81,6 +83,9 @@ export async function createTaskAction(_: ActionResult, fd: FormData): Promise<A
     if (items.length) await db.insert(schema.taskItems).values(items.map((it, i) => ({ taskId: t.id, productId: it.productId, qty: String(it.qty), targetPrice: it.targetPrice === null ? null : String(it.targetPrice), sortOrder: i })));
     await logActivity(db, { userId: u.id, action: "create", entityType: "task", entityId: t.id, summary: `Создана задача${purchase ? " на закупку" : ""} «${title}»`, ip: await clientIp() });
     if (assigneeId !== u.id) await notify(db, { userId: assigneeId, type: "task_new", title: `Новая задача: ${title}`, body: purchase ? `От ${u.name}. Оформите заказ и привяжите его к задаче` : `От ${u.name}. Откройте задачу и нажмите «Взять в работу»`, link: `/tasks/${t.id}` });
+    const added = await addWatchers(db, t, fd.getAll("watcherId").map(String), u.id);
+    if (added.length) await logActivity(db, { userId: u.id, action: "update", entityType: "task", entityId: t.id, summary: `Наблюдатели: ${added.map((p) => p.name).join(", ")}` });
+    await notifyWatchersAdded(db, t, added, u);
   });
   if (r && "error" in r) return r;
   redirect(`/tasks/${id}`);
@@ -119,6 +124,8 @@ export async function setTaskStatusAction(_: ActionResult, fd: FormData): Promis
       if (comment) await tx.insert(schema.taskComments).values({ taskId: t.id, authorId: u.id, text: `${label}: ${comment}` });
       await logActivity(tx, { userId: u.id, action: "status", entityType: "task", entityId: t.id, summary: `${label}: ${TASK_STATUS_LABEL[t.status]} → ${TASK_STATUS_LABEL[status]}`, changes: { Статус: [TASK_STATUS_LABEL[t.status], TASK_STATUS_LABEL[status]], ...(comment ? { Комментарий: [null, comment] } : {}) } });
       for (const other of new Set([t.assigneeId, t.creatorId])) if (other !== u.id) await notify(tx, { userId: other, type: "task_status", title: stepNotice(step, t.title), body: comment ? `${u.name}: ${comment.slice(0, 160)}` : u.name, link: `/tasks/${t.id}` });
+      const forWatchers = watcherNotice(step, t.title);
+      if (forWatchers) for (const w of await taskWatchers(t.id, tx)) if (w.id !== u.id) await notify(tx, { userId: w.id, type: "task_status", title: forWatchers, body: comment ? `${u.name}: ${comment.slice(0, 160)}` : u.name, link: `/tasks/${t.id}` });
     });
     revalidatePath(`/tasks/${t.id}`);
     revalidatePath("/tasks");
@@ -148,7 +155,19 @@ export async function updateTaskAction(_: ActionResult, fd: FormData): Promise<A
       .update(schema.tasks)
       .set({ title, description: fstr(fd.get("description")), assigneeId, dueDate, priority, remindedAt: changes["Срок"] ? null : t.remindedAt, ...(reassigned ? { status: "NEW" as const, startedAt: null, submittedAt: null } : {}) })
       .where(eq(schema.tasks.id, t.id));
+    // наблюдатели: меняем только то, что поменяли в форме, — кого тем временем позвали через @, не трогаем
+    const before = await taskWatchers(t.id);
+    const now = fd.getAll("watcherId").map(String);
+    const was = fd.getAll("watcherIdWas").map(String);
+    const ref = { id: t.id, title, assigneeId, creatorId: t.creatorId };
+    // новый исполнитель и так видит задачу
+    await removeWatchers(db, t.id, [...was.filter((x) => !now.includes(x)), assigneeId]);
+    const added = await addWatchers(db, ref, now.filter((x) => !was.includes(x)), u.id);
+    const after = await taskWatchers(t.id);
+    const names = (l: { name: string }[]) => l.map((p) => p.name).join(", ") || null;
+    if (names(before) !== names(after)) changes["Наблюдатели"] = [names(before), names(after)];
     await logActivity(db, { userId: u.id, action: "update", entityType: "task", entityId: t.id, summary: "Задача изменена", changes });
+    await notifyWatchersAdded(db, ref, added, u);
     if (assigneeId !== t.assigneeId) await notify(db, { userId: assigneeId, type: "task_new", title: `Вам передана задача: ${title}`, body: "Откройте задачу и нажмите «Взять в работу»", link: `/tasks/${t.id}` });
     revalidatePath(`/tasks/${t.id}`);
     return { ok: "Сохранено" };
@@ -159,12 +178,22 @@ export async function addTaskCommentAction(_: ActionResult, fd: FormData): Promi
   return safe(async () => {
     const u = await requireUser();
     const t = await loadTask(String(fd.get("id")));
-    if (t.assigneeId !== u.id && t.creatorId !== u.id && !can(u, PERMS.tasksViewAll)) throw new UserError("Нет доступа");
+    if (!(await canSeeTask(u, t))) throw new UserError("Нет доступа");
     const text = fstr(fd.get("text"));
     if (!text) throw new UserError("Пустой комментарий");
-    await db.insert(schema.taskComments).values({ taskId: t.id, authorId: u.id, text });
-    for (const other of new Set([t.assigneeId, t.creatorId])) if (other !== u.id) await notify(db, { userId: other, type: "task_comment", title: `Комментарий к «${t.title}»`, body: `${u.name}: ${text.slice(0, 120)}`, link: `/tasks/${t.id}` });
+    const called = findMentions(text, await activePeople()).filter((id) => id !== u.id);
+    const added = await db.transaction(async (tx) => {
+      await tx.insert(schema.taskComments).values({ taskId: t.id, authorId: u.id, text });
+      // кого позвали через @ — становится наблюдателем, иначе он не сможет открыть задачу
+      const fresh = await addWatchers(tx, t, called, u.id);
+      if (fresh.length) await logActivity(tx, { userId: u.id, action: "update", entityType: "task", entityId: t.id, summary: `Наблюдатели (позвали в обсуждении): ${fresh.map((p) => p.name).join(", ")}` });
+      const body = `${u.name}: ${text.slice(0, 120)}`;
+      for (const id of called) await notify(tx, { userId: id, type: "task_mention", title: `Вас позвали в задаче «${t.title}»`, body, link: `/tasks/${t.id}` });
+      for (const other of new Set([t.assigneeId, t.creatorId])) if (other !== u.id && !called.includes(other)) await notify(tx, { userId: other, type: "task_comment", title: `Комментарий к «${t.title}»`, body, link: `/tasks/${t.id}` });
+      return fresh;
+    });
     revalidatePath(`/tasks/${t.id}`);
+    if (added.length) return { ok: `Отправлено. Теперь наблюдают: ${added.map((p) => p.name).join(", ")}` };
     return { ok: "Отправлено" };
   });
 }

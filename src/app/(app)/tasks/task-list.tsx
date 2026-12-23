@@ -25,6 +25,7 @@ export interface TaskRow {
   /** general | purchase */
   kind: string;
   orders_linked: number;
+  watchers: string | null;
 }
 
 /** me — кто смотрит (null — наблюдатель, без кнопок). У строки — статус и главная кнопка следующего шага */
@@ -58,6 +59,7 @@ export function TaskList({ rows, showAssignee, me, showWaiting }: { rows: TaskRo
                   </span>
                 )}
                 {mine && <span>· от {t.creator}</span>}
+                {t.watchers && <span>· наблюдают {t.watchers}</span>}
                 {t.supplier && <span>· {t.supplier}</span>}
                 {t.order_number && <span>· заказ З-{String(t.order_number).padStart(5, "0")}</span>}
               </div>
@@ -73,6 +75,7 @@ export function TaskList({ rows, showAssignee, me, showWaiting }: { rows: TaskRo
 export const TASK_SELECT = `
   t.id, t.title, t.status, t.priority, t.due_date, t.assignee_id, t.creator_id, t.kind,
   (SELECT count(*)::int FROM task_orders x WHERE x.task_id = t.id) AS orders_linked,
+  (SELECT string_agg(wu.name, ', ' ORDER BY wt.added_at) FROM task_watchers wt JOIN users wu ON wu.id = wt.user_id WHERE wt.task_id = t.id) AS watchers,
   COALESCE((SELECT max(l.created_at) FROM activity_logs l WHERE l.entity_type = 'task' AND l.entity_id = t.id::text AND (l.action = 'status' OR l.changes ? 'Статус')), t.created_at) AS status_since, (c.is_active AND c.deleted_at IS NULL) AS creator_active,
   a.name AS assignee, c.name AS creator, s.name AS supplier, o.number AS order_number,
   (t.status IN (${sqlList(TASK_ACTIVE)}) AND t.due_date < now()) AS overdue,

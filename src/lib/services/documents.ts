@@ -4,6 +4,7 @@ import { db, schema } from "@/db";
 import { AccessError } from "@/lib/auth";
 import { can, PERMS, type SessionUser } from "@/lib/permissions";
 import { assertOrderAccess } from "./orders";
+import { canSeeTask } from "./tasks";
 
 /** Доступ к документам/комментариям определяется доступом к объекту, к которому они прикреплены */
 export async function assertEntityAccess(u: SessionUser, entityType: string, entityId: string, write = false) {
@@ -37,7 +38,7 @@ export async function assertEntityAccess(u: SessionUser, entityType: string, ent
     case "task": {
       const [t] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, entityId));
       if (!t) throw new AccessError("Не найдено");
-      if (t.assigneeId !== u.id && t.creatorId !== u.id && !can(u, PERMS.tasksViewAll)) throw new AccessError();
+      if (!(await canSeeTask(u, t))) throw new AccessError();
       return;
     }
     default:

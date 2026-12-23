@@ -11,6 +11,9 @@ import { ActionForm, SubmitButton, TaskStepButtons } from "@/components/client";
 import { TASK_ACTIVE, taskSteps, type TaskStatus } from "@/lib/task-flow";
 import { DocumentsBlock, HistoryBlock } from "@/components/blocks";
 import { addTaskCommentAction, setTaskStatusAction, updateTaskAction } from "../actions";
+import { MentionTextarea, PeoplePicker } from "@/components/people";
+import { activePeople, canSeeTask, taskWatchers } from "@/lib/services/tasks";
+import { mentionParts } from "@/lib/mentions";
 import { PurchaseBlock } from "./purchase-block";
 
 export const metadata = { title: "Задача" };
@@ -24,7 +27,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
     WHERE t.id = ${id} AND t.deleted_at IS NULL`);
   const t = res.rows[0] as (Record<string, string | null> & { creator_active: boolean }) | undefined;
   if (!t) notFound();
-  if (t.assignee_id !== u.id && t.creator_id !== u.id && !can(u, PERMS.tasksViewAll)) return <Alert tone="red">Нет доступа к этой задаче</Alert>;
+  if (!(await canSeeTask(u, { id, assigneeId: t.assignee_id!, creatorId: t.creator_id! }))) return <Alert tone="red">Нет доступа к этой задаче</Alert>;
+  const [watchers, people] = await Promise.all([taskWatchers(id), activePeople()]);
   const comments = await db.select({ c: schema.taskComments, who: schema.users.name }).from(schema.taskComments).innerJoin(schema.users, eq(schema.users.id, schema.taskComments.authorId)).where(eq(schema.taskComments.taskId, id)).orderBy(asc(schema.taskComments.createdAt));
   const status = t.status as TaskStatus;
   const overdue = t.due_date && TASK_ACTIVE.includes(status) && new Date(t.due_date) < new Date();
@@ -55,7 +59,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       <PageHeader help={t.kind === "purchase" ? "purchase-tasks" : "tasks"}
         back={{ href: "/tasks", label: "Задачи" }}
         title={<span className="flex flex-wrap items-center gap-2">{t.title} <Badge tone={TASK_STATUS_TONE[status]}>{TASK_STATUS_LABEL[status]}</Badge>{overdue && <Badge tone="red">просрочена</Badge>}</span>}
-        subtitle={`Исполнитель: ${t.assignee} · Поставил: ${t.creator} · ${fmtDateTime(t.created_at)}`}
+        subtitle={`Исполнитель: ${t.assignee} · Поставил: ${t.creator} · ${fmtDateTime(t.created_at)}${watchers.length ? ` · Наблюдают: ${watchers.map((w) => w.name).join(", ")}` : ""}`}
       />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
@@ -80,13 +84,13 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
               {comments.map(({ c, who }) => (
                 <li key={c.id} className={c.authorId === u.id ? "ml-8 rounded-lg bg-brand-50 p-2" : "mr-8 rounded-lg bg-slate-50 p-2"}>
                   <div className="text-xs text-slate-500"><b className="text-slate-700">{who}</b> · {fmtDateTime(c.createdAt)}</div>
-                  <div className="whitespace-pre-wrap text-sm">{c.text}</div>
+                  <div className="whitespace-pre-wrap text-sm">{mentionParts(c.text, people).map((p, i) => (p.person ? <b key={i} className="font-semibold text-brand-700">{p.text}</b> : p.text))}</div>
                 </li>
               ))}
             </ul>
             <ActionForm action={addTaskCommentAction} resetOnOk>
               <input type="hidden" name="id" value={id} />
-              <Textarea name="text" rows={2} placeholder="Написать…" required />
+              <MentionTextarea people={people.filter((p) => p.id !== u.id)} name="text" rows={2} placeholder="Написать… Чтобы позвать человека, поставьте @ и выберите имя" required />
               <div className="mt-2"><SubmitButton size="sm">Отправить</SubmitButton></div>
             </ActionForm>
           </Card>
@@ -111,6 +115,10 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                 <Field label="Название"><Input name="title" defaultValue={t.title!} /></Field>
                 <Field label="Описание"><Textarea name="description" defaultValue={t.description ?? ""} /></Field>
                 <Field label="Исполнитель"><Select searchable name="assigneeId" defaultValue={t.assignee_id!} options={opt(opts.buyers)} /></Field>
+                <div>
+                  <span className="mb-1 block text-xs font-medium text-slate-600">Наблюдатели</span>
+                  <PeoplePicker key={watchers.map((w) => w.id).join()} name="watcherId" people={people.filter((p) => p.id !== t.assignee_id && p.id !== t.creator_id)} defaultValue={watchers} />
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <Field label="Срок"><Input type="date" name="dueDate" defaultValue={dueLocal[0]} /></Field>
                   <Field label="Время"><Input type="time" name="dueTime" defaultValue={dueLocal[1]} /></Field>

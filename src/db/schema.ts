@@ -388,6 +388,18 @@ export const taskOrders = pgTable(
   (t) => [primaryKey({ columns: [t.taskId, t.orderId] }), index("task_orders_order_idx").on(t.orderId)],
 );
 
+/** Наблюдатели задачи: видят её, пишут в обсуждении, прикладывают файлы; ход задачи не меняют */
+export const taskWatchers = pgTable(
+  "task_watchers",
+  {
+    taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    addedById: uuid("added_by_id").references(() => users.id),
+    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.userId] }), index("task_watchers_user_idx").on(t.userId)],
+);
+
 export const taskComments = pgTable("task_comments", {
   id: id(),
   taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),

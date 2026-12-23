@@ -97,3 +97,9 @@ export function stepNotice(step: TaskStep, title: string): string {
     reopen: `Задача открыта заново: ${q}`,
   }[step];
 }
+
+/** Уведомление наблюдателю: только главные шаги; null — не беспокоим */
+export function watcherNotice(step: TaskStep, title: string): string | null {
+  if (step === "start" || step === "wait" || step === "resume") return null;
+  return step === "submit" ? `Сдана на согласование: «${title}»` : stepNotice(step, title);
+}

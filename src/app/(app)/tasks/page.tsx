@@ -17,9 +17,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const all = can(u, PERMS.tasksViewAll);
   const w = [sql`t.deleted_at IS NULL`];
   const who = qp(sp, "who") || (all ? "" : "me");
-  if (!all) w.push(sql`(t.assignee_id = ${u.id} OR t.creator_id = ${u.id})`);
+  const watching = sql`EXISTS (SELECT 1 FROM task_watchers x WHERE x.task_id = t.id AND x.user_id = ${u.id})`;
+  if (!all) w.push(sql`(t.assignee_id = ${u.id} OR t.creator_id = ${u.id} OR ${watching})`);
   if (who === "me") w.push(sql`t.assignee_id = ${u.id}`);
   else if (who === "byme") w.push(sql`t.creator_id = ${u.id}`);
+  else if (who === "watch") w.push(watching);
   else if (who === "approve") w.push(sql`t.creator_id = ${u.id} AND t.assignee_id <> ${u.id} AND t.status = 'REVIEW'`);
   else if (who && all) w.push(sql`t.assignee_id = ${who}`);
   const st = qp(sp, "status") || (who === "approve" ? "all" : "open");
@@ -42,12 +44,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       <PageHeader help={"tasks"} title="Задачи" actions={u.role !== "VIEWER" && <LinkButton href="/tasks/new" variant="primary">+ Задача</LinkButton>} />
       <FilterBar base="/tasks" sp={sp}>
         <SearchInput sp={sp} />
-        <FSelect name="who" sp={sp} placeholder={all ? "Все сотрудники" : "Мои и поставленные мной"} options={[{ value: "me", label: "Мне" }, { value: "byme", label: "Поставленные мной" }, { value: "approve", label: "Ждут моего согласования" }, ...(opts ? opt(opts.buyers) : [])]} />
+        <FSelect name="who" sp={sp} placeholder={all ? "Все сотрудники" : "Мои и поставленные мной"} options={[{ value: "me", label: "Мне" }, { value: "byme", label: "Поставленные мной" }, { value: "approve", label: "Ждут моего согласования" }, { value: "watch", label: "Я наблюдаю" }, ...(opts ? opt(opts.buyers) : [])]} />
         <FSelect name="status" sp={sp} placeholder="Открытые" options={[{ value: "overdue", label: "Просроченные" }, { value: "all", label: "Все" }, ...Object.entries(TASK_STATUS_LABEL).map(([v, l]) => ({ value: v, label: l }))]} />
         <FSelect name="due" sp={sp} placeholder="Любой срок" options={[{ value: "today", label: "На сегодня" }, { value: "week", label: "До 7 дней" }]} />
         <FSelect name="priority" sp={sp} placeholder="Любой приоритет" options={Object.entries(PRIORITY_LABEL).map(([v, l]) => ({ value: v, label: l }))} />
       </FilterBar>
-      <Card pad={false}>{rows.length ? <TaskList rows={rows} showWaiting={who === "byme" || who === "approve"} showAssignee={all || who === "byme" || who === "approve"} me={u.role === "VIEWER" ? null : { id: u.id, canAssign: can(u, PERMS.tasksAssign) }} /> : <Empty>Задач нет</Empty>}</Card>
+      <Card pad={false}>{rows.length ? <TaskList rows={rows} showWaiting={who === "byme" || who === "approve"} showAssignee={all || who === "byme" || who === "approve" || who === "watch"} me={u.role === "VIEWER" ? null : { id: u.id, canAssign: can(u, PERMS.tasksAssign) }} /> : <Empty>Задач нет</Empty>}</Card>
     </>
   );
 }
