@@ -15,7 +15,7 @@ export default async function Search({ searchParams }: { searchParams: Promise<{
   if (!q) return <PageHeader title="Поиск" subtitle="Введите запрос в строке поиска" />;
   const like = `%${q}%`;
   const [orders, sup, prod] = await Promise.all([
-    listOrders(u, { where: orderFilters({ q }), limit: 20 }),
+    listOrders(u, { where: await orderFilters({ q }), limit: 20 }),
     db.execute(sql`SELECT id, name, inn FROM suppliers WHERE deleted_at IS NULL AND (name ILIKE ${like} OR inn ILIKE ${like} OR legal_name ILIKE ${like}) ORDER BY name LIMIT 20`),
     db.execute(sql`SELECT id, name FROM products WHERE merged_into_id IS NULL AND (name ILIKE ${like} OR sku ILIKE ${like}) ORDER BY name LIMIT 20`),
   ]);

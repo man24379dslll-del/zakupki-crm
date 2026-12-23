@@ -5,6 +5,7 @@ import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
 import { listOrders } from "@/lib/services/orders";
+import { duplicateMarks } from "@/lib/services/duplicates";
 import { opt, selectOptions } from "@/lib/services/refs";
 import { orderFilters, orderSort } from "@/lib/services/order-filters";
 import { fmtDate, fmtMoney, fmtQty, ORDER_PAY_LABEL, ORDER_STATUS_LABEL, ORDER_STATUS_TONE, orderNo } from "@/lib/format";
@@ -20,10 +21,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const u = await requireUser();
   const { page, limit, offset } = pageParams(sp);
   const [rows, opts, views] = await Promise.all([
-    listOrders(u, { where: orderFilters(sp), orderBy: orderSort(sp), limit, offset }),
+    orderFilters(sp).then((where) => listOrders(u, { where, orderBy: orderSort(sp), limit, offset })),
     selectOptions({ inactive: true }),
     db.select().from(schema.savedViews).where(and(eq(schema.savedViews.userId, u.id), eq(schema.savedViews.page, "/orders"))),
   ]);
+  const dups = await duplicateMarks(rows.map((r) => r.supplier_id));
   const total = rows[0]?.total_count ?? 0;
   const base = "/orders";
   const all = can(u, PERMS.ordersViewAll);
@@ -47,7 +49,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       <SavedViews views={views} base={base} />
       <FilterBar base={base} sp={sp}>
         <SearchInput sp={sp} placeholder="№ заказа, счёт, товар, поставщик" />
-        <FSelect name="status" sp={sp} placeholder="Все статусы" options={[{ value: "active", label: "Активные" }, { value: "expected", label: "Ждём поставку (недопоставка)" }, { value: "overdue", label: "Просроченные" }, ...Object.entries(ORDER_STATUS_LABEL).map(([v, l]) => ({ value: v, label: l }))]} />
+        <FSelect name="status" sp={sp} placeholder="Все статусы" options={[{ value: "active", label: "Активные" }, { value: "expected", label: "Ждём поставку (недопоставка)" }, { value: "overdue", label: "Просроченные" }, { value: "duplicates", label: "Возможные дубли" }, ...Object.entries(ORDER_STATUS_LABEL).map(([v, l]) => ({ value: v, label: l }))]} />
         <FSelect searchable name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
         {qp(sp, "product") && <FSelect searchable name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />}
         {all && <FSelect searchable name="buyer" sp={sp} placeholder="Все закупщики" options={[{ value: "none", label: "Не назначен" }, ...opt(opts.buyers)]} />}
@@ -118,6 +120,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       <div className="flex flex-col items-start gap-1">
                         <Badge tone={ORDER_STATUS_TONE[r.status]}>{ORDER_STATUS_LABEL[r.status]}</Badge>
                         {r.overdue && <Badge tone="red">просрочен</Badge>}
+                        {dups.has(r.id) && (
+                          <Badge tone="amber" title={`Похож на: ${dups.get(r.id)!.map((x) => `${orderNo(x.number)} (${x.buyerName ?? "закупщик не назначен"})`).join(", ")}`}>
+                            возможно, дубль {orderNo(dups.get(r.id)![0].number)}{dups.get(r.id)!.length > 1 && ` и ещё ${dups.get(r.id)!.length - 1}`}
+                          </Badge>
+                        )}
                       </div>
                     </Td>
                   </tr>

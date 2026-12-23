@@ -22,7 +22,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ entity: 
   const d = today();
 
   if (entity === "orders") {
-    const rows = await listOrders(u, { where: orderFilters(sp), orderBy: orderSort(sp), limit: 20000 });
+    const rows = await listOrders(u, { where: await orderFilters(sp), orderBy: orderSort(sp), limit: 20000 });
     const buf = await buildXlsx([{
       name: "Заказы",
       columns: [
@@ -90,7 +90,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ entity: 
 
   if (entity === "analytics") {
     if (!can(u, PERMS.statsViewAll)) return new Response("Нет доступа", { status: 403 });
-    const rows = await listOrders(u, { where: orderFilters(sp), limit: 20000 });
+    const rows = await listOrders(u, { where: await orderFilters(sp), limit: 20000 });
     const by = (k: "supplier_name" | "buyer_name") => {
       const m = new Map<string, { name: string; orders: number; amount: number; delivered: number; paid: number; overdue: number }>();
       for (const r of rows) {

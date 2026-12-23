@@ -2,9 +2,10 @@ import { sql, type SQL } from "drizzle-orm";
 import { qp, type SP } from "@/components/list";
 import { today } from "@/lib/format";
 import { OVERDUE_SQL } from "./orders";
+import { duplicatesWhere } from "./duplicates";
 
 /** Фильтры списка заказов из адресной строки (общие для страницы и экспорта в Excel) */
-export function orderFilters(sp: SP): SQL[] {
+export async function orderFilters(sp: SP): Promise<SQL[]> {
   const w: SQL[] = [];
   const q = qp(sp, "q").trim();
   if (q) {
@@ -18,6 +19,7 @@ export function orderFilters(sp: SP): SQL[] {
   if (st === "active") w.push(sql`o.status IN ('SENT','CONFIRMED','AWAITING','PARTIAL')`);
   else if (st === "overdue") w.push(OVERDUE_SQL(today()));
   else if (st === "expected") w.push(sql`o.status IN ('SENT','CONFIRMED','AWAITING','PARTIAL') AND COALESCE(os.remaining,0) > 0`);
+  else if (st === "duplicates") w.push(await duplicatesWhere());
   else if (st) w.push(sql`o.status = ${st}`);
   const sup = qp(sp, "supplier");
   if (sup) w.push(sql`o.supplier_id = ${sup}`);

@@ -10,6 +10,7 @@ import { fdate, fnum, fstr, safe, UserError } from "@/lib/forms";
 import { ensureProduct, findProductExact, linkProductSupplier, similarProducts } from "@/lib/services/refs";
 import { isSimilar, normKey } from "@/lib/normalize";
 import { assertOrderAccess, checkOverDelivery, ITEM_STATS, itemProgress, recalcOrderStatus } from "@/lib/services/orders";
+import { similarAfterEdit, similarToNew } from "@/lib/services/duplicates";
 import { deliveryHeadline, paymentHeadline } from "@/lib/history";
 import { ORDER_PAY_LABEL, ORDER_STATUS_LABEL, orderNo, today } from "@/lib/format";
 import type { ActionResult } from "@/components/client";
@@ -81,15 +82,21 @@ export async function createOrderAction(_: ActionResult, fd: FormData): Promise<
     // назначить другого закупщика может только тот, кто видит все заказы
     const buyerId = can(u, PERMS.ordersViewAll) ? fstr(fd.get("buyerId")) ?? u.id : u.id;
 
-    // защита от дублей товаров: новое название похоже на существующее → спросить
-    if (!fd.get("confirm")) {
+    // защита от дублей: такой же заказ у поставщика уже есть или новое название товара похоже на существующее → спросить.
+    // Подтверждение привязано к показанным заказам: поправили форму и похожий заказ другой — спросим снова
+    const dup = supplierId.startsWith("new:") ? null : await similarToNew(u, { supplierId, orderDate, invoiceNumber: fstr(fd.get("invoiceNumber")), invoiceDate: fdate(fd.get("invoiceDate")), items });
+    if (!fd.get("confirm") || (dup && fd.get("confirm") !== dup.key)) {
       const hints: string[] = [];
       for (const it of items) {
         if (await findProductExact(db, it.name)) continue;
         const sim = await similarProducts(it.name, 3);
         if (sim.length) hints.push(`«${it.name}» — похоже на: ${sim.map((s) => `«${s.name}»`).join(", ")}`);
       }
-      if (hints.length) return { needConfirm: `Возможно, такие товары уже есть в справочнике. ${hints.join("; ")}. Выберите существующий из списка или подтвердите создание нового товара.` };
+      const ask = [
+        dup && `${dup.text}\nЕсли это он же, второй раз создавать не нужно. Всё равно создать ещё один?`,
+        hints.length && `Возможно, такие товары уже есть в справочнике. ${hints.join("; ")}. Выберите существующий из списка или подтвердите создание нового товара.`,
+      ].filter(Boolean);
+      if (ask.length) return { needConfirm: ask.join("\n\n"), confirmValue: dup?.key };
     }
 
     await db.transaction(async (tx) => {
@@ -176,6 +183,9 @@ export async function updateOrderHeaderAction(_: ActionResult, fd: FormData): Pr
     });
     payLabels(changes);
     if (!Object.keys(changes).length) return { ok: "Изменений нет" };
+    // номер счёта часто вписывают позже — тогда и видно, что такой заказ уже есть
+    const dup = await similarAfterEdit(u, id, next);
+    if (dup && fd.get("confirm") !== dup.key) return { needConfirm: `${dup.text}\nПроверьте, не один ли это заказ. Всё равно сохранить?`, confirmValue: dup.key };
     await db.transaction(async (tx) => {
       await tx.update(schema.purchaseOrders).set({ ...next, updatedAt: new Date() }).where(eq(schema.purchaseOrders.id, id));
       await logActivity(tx, { userId: u.id, action: "update", entityType: "order", entityId: id, summary: `Изменён заказ ${orderNo(o.number)}`, changes, ip: await clientIp() });
