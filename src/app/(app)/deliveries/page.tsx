@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
-import { orderScope, ORDER_STATS } from "@/lib/services/orders";
+import { ITEM_STATS, orderScope, ORDER_STATS } from "@/lib/services/orders";
 import { opt, selectOptions } from "@/lib/services/refs";
 import { addDays, fmtDate, fmtMoney, fmtQty, orderNo, today } from "@/lib/format";
 import { Badge, Card, Empty, PageHeader, Progress, Table, Tabs, Td, Th } from "@/components/ui";
@@ -36,9 +36,25 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
 type U = Awaited<ReturnType<typeof requireUser>>;
 type Opts = Awaited<ReturnType<typeof selectOptions>>;
 
+/** Заказы, по которым ещё ждём товар: одинаково для «Ожидаемых» и для «осталось» в журнале */
+const IN_WORK = sql`o.status IN ('SENT','CONFIRMED','AWAITING','PARTIAL')`;
+
+/** Сколько каждого товара ещё не пришло — суммарно по всем заказам в работе, фильтры журнала не влияют */
+async function remainingByProduct(u: U, ids: string[]) {
+  if (!ids.length) return new Map<string, { left: number; orders: number }>();
+  const res = await db.execute(sql`
+    WITH ${ITEM_STATS}
+    SELECT ist.product_id, SUM(ist.qty - ist.delivered) AS left_qty, COUNT(DISTINCT o.id)::int AS orders
+    FROM item_stats ist JOIN purchase_orders o ON o.id = ist.order_id
+    WHERE o.deleted_at IS NULL AND ${orderScope(u)} AND ${IN_WORK} AND NOT ist.is_closed AND ist.qty > ist.delivered
+      AND ist.product_id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+    GROUP BY ist.product_id`);
+  return new Map((res.rows as { product_id: string; left_qty: string; orders: number }[]).map((r) => [r.product_id, { left: Number(r.left_qty), orders: r.orders }]));
+}
+
 async function Expected({ sp, all, opts, u }: { sp: SP; uId: string; all: boolean; opts: Opts; u: U }) {
   const d = today();
-  const w = [sql`o.deleted_at IS NULL`, orderScope(u), sql`o.status IN ('SENT','CONFIRMED','AWAITING','PARTIAL')`, sql`COALESCE(os.remaining,0) > 0`];
+  const w = [sql`o.deleted_at IS NULL`, orderScope(u), IN_WORK, sql`COALESCE(os.remaining,0) > 0`];
   const sup = qp(sp, "supplier");
   if (sup) w.push(sql`o.supplier_id = ${sup}`);
   const buyer = qp(sp, "buyer");
@@ -150,10 +166,9 @@ async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: 
   if (q) w.push(sql`(s.name ILIKE ${"%" + q + "%"} OR d.waybill_number ILIKE ${"%" + q + "%"} OR o.invoice_number ILIKE ${"%" + q + "%"})`);
   const res = await db.execute(sql`
     SELECT d.id, d.date, d.date_assumed, d.waybill_number, o.id AS order_id, o.number, o.invoice_number, o.invoice_date, s.name AS supplier, u.name AS who,
-      -- в колонке «Товары» — только названия, количество в своей колонке; по каждому товару — в подсказке
-      (SELECT string_agg(DISTINCT pr.name, ', ') FROM delivery_items di JOIN products pr ON pr.id = di.product_id WHERE di.delivery_id = d.id) AS items,
-      (SELECT string_agg(pr.name || ': ' || trim(to_char(di.qty, 'FM999G999G990D###')), '; ') FROM delivery_items di JOIN products pr ON pr.id = di.product_id WHERE di.delivery_id = d.id) AS items_qty,
-      (SELECT count(*)::int FROM delivery_items di WHERE di.delivery_id = d.id) AS lines,
+      -- товары поставки: одинаковые позиции сложены
+      (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'unit', t.unit, 'qty', t.qty) ORDER BY t.name)
+        FROM (SELECT pr.id, pr.name, pr.unit, SUM(di.qty) AS qty FROM delivery_items di JOIN products pr ON pr.id = di.product_id WHERE di.delivery_id = d.id GROUP BY pr.id) t) AS items,
       (SELECT SUM(di.qty) FROM delivery_items di WHERE di.delivery_id = d.id) AS qty,
       (SELECT SUM(di.qty * COALESCE(di.price,0)) FROM delivery_items di WHERE di.delivery_id = d.id) AS amount,
       COUNT(*) OVER()::int AS total
@@ -161,7 +176,8 @@ async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: 
     LEFT JOIN users u ON u.id = d.created_by_id
     WHERE ${sql.join(w, sql` AND `)}
     ORDER BY d.date DESC, o.number DESC LIMIT ${limit} OFFSET ${offset}`);
-  const rows = res.rows as { id: string; date: string; date_assumed: boolean; waybill_number: string | null; order_id: string; number: number; invoice_number: string | null; invoice_date: string | null; supplier: string; who: string | null; items: string; items_qty: string; lines: number; qty: string; amount: string; total: number }[];
+  const rows = res.rows as { id: string; date: string; date_assumed: boolean; waybill_number: string | null; order_id: string; number: number; invoice_number: string | null; invoice_date: string | null; supplier: string; who: string | null; items: { id: string; name: string; unit: string | null; qty: number }[] | null; qty: string; amount: string; total: number }[];
+  const left = await remainingByProduct(u, [...new Set(rows.flatMap((r) => (r.items ?? []).map((i) => i.id)))]);
   return (
     <>
       <FilterBar base="/deliveries" sp={sp} keep={["tab"]}>
@@ -207,11 +223,27 @@ async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: 
                     {r.invoice_date && <div className="text-xs text-slate-500">от {fmtDate(r.invoice_date)}</div>}
                   </Td>
                   <Td className="max-w-48 truncate">{r.supplier}</Td>
-                  <Td className="max-w-80 text-xs text-slate-600">
-                    <span title={r.lines > 1 ? r.items_qty : undefined}>
-                      {r.items}
-                      {r.lines > 1 && <span className="text-slate-400"> · {r.lines} поз.</span>}
-                    </span>
+                  <Td className="text-xs text-slate-600">
+                    {(r.items ?? []).map((it) => {
+                      const l = left.get(it.id);
+                      return (
+                        <div key={it.id} className="flex flex-wrap items-baseline gap-x-2">
+                          <span>
+                            {it.name}
+                            {r.items!.length > 1 && <span className="text-slate-400"> · {fmtQty(it.qty)}</span>}
+                          </span>
+                          {l ? (
+                            <span className="whitespace-nowrap font-medium text-amber-700" title={`Ещё не пришло суммарно по всем заказам в работе (заказов: ${l.orders})`}>
+                              осталось {fmtQty(l.left)} {it.unit && it.unit !== "шт" ? it.unit : "шт."}
+                            </span>
+                          ) : (
+                            <span className="whitespace-nowrap text-emerald-700" title="По всем заказам в работе этот товар пришёл полностью">
+                              всё пришло
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </Td>
                   <Td right>{fmtQty(r.qty)}</Td>
                   <Td right>{fmtMoney(r.amount)}</Td>
