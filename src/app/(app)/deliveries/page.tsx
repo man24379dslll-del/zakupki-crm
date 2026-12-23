@@ -3,11 +3,14 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
-import { ITEM_STATS, orderScope, ORDER_STATS } from "@/lib/services/orders";
+import { orderScope, ORDER_STATS } from "@/lib/services/orders";
+import { expectedLines, IN_WORK } from "@/lib/services/expected";
+import { byProduct, expectedTotals, filterExpected, type ExpectedLine } from "@/lib/expected";
 import { opt, selectOptions } from "@/lib/services/refs";
 import { addDays, fmtDate, fmtMoney, fmtQty, orderNo, today } from "@/lib/format";
-import { Badge, Card, Empty, PageHeader, Progress, Table, Tabs, Td, Th } from "@/components/ui";
+import { Badge, Card, Empty, PageHeader, Progress, Stat, Table, Tabs, Td, Th } from "@/components/ui";
 import { ExportLink, FDate, FilterBar, FSelect, pageParams, Pagination, qp, SearchInput, type SP } from "@/components/list";
+import { ProductRows } from "./product-rows";
 
 export const metadata = { title: "Поставки" };
 
@@ -15,42 +18,34 @@ export default async function DeliveriesPage({ searchParams }: { searchParams: P
   const sp = await searchParams;
   const u = await requireUser();
   const tab = qp(sp, "tab") || "expected";
-  const opts = await selectOptions();
+  const [opts, lines] = await Promise.all([selectOptions(), expectedLines(u)]);
+  const d = today();
+  const t = expectedTotals(lines, d, addDays(d, 7));
   const all = can(u, PERMS.ordersViewAll);
   return (
     <>
-      <PageHeader help={"deliveries"} title="Поставки" subtitle="Ожидаемые поставки и журнал фактических поступлений" actions={tab === "log" ? <ExportLink entity="deliveries" sp={sp} /> : undefined} />
+      <PageHeader help={"deliveries"} title="Поставки" actions={tab === "log" ? <ExportLink entity="deliveries" sp={sp} /> : tab === "products" ? <ExportLink entity="expected" sp={sp} /> : undefined} />
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <Stat label="Осталось получить" value={`${fmtQty(t.left.qty)} шт.`} sub={`товаров: ${t.left.products} · заказов: ${t.left.orders}`} href="/deliveries?tab=products" />
+        <Stat label="Просрочено" value={`${fmtQty(t.overdue.qty)} шт.`} sub={`товаров: ${t.overdue.products} · заказов: ${t.overdue.orders}`} href="/deliveries?tab=expected&when=overdue" tone={t.overdue.qty > 0 ? "red" : undefined} />
+        <Stat label="Ждём за 7 дней" value={`${fmtQty(t.week.qty)} шт.`} sub={`товаров: ${t.week.products} · заказов: ${t.week.orders}`} href="/deliveries?tab=expected&when=week" />
+      </div>
       <Tabs
         base="/deliveries"
         current={tab}
         tabs={[
           { key: "expected", label: "Ожидаемые" },
+          { key: "products", label: "По товарам" },
           { key: "log", label: "Журнал поставок" },
         ]}
       />
-      {tab === "expected" ? <Expected sp={sp} uId={u.id} all={all} opts={opts} u={u} /> : <Log sp={sp} all={all} opts={opts} u={u} />}
+      {tab === "expected" ? <Expected sp={sp} uId={u.id} all={all} opts={opts} u={u} /> : tab === "products" ? <Products sp={sp} all={all} opts={opts} lines={lines} /> : <Log sp={sp} all={all} opts={opts} u={u} />}
     </>
   );
 }
 
 type U = Awaited<ReturnType<typeof requireUser>>;
 type Opts = Awaited<ReturnType<typeof selectOptions>>;
-
-/** Заказы, по которым ещё ждём товар: одинаково для «Ожидаемых» и для «осталось» в журнале */
-const IN_WORK = sql`o.status IN ('SENT','CONFIRMED','AWAITING','PARTIAL')`;
-
-/** Сколько каждого товара ещё не пришло — суммарно по всем заказам в работе, фильтры журнала не влияют */
-async function remainingByProduct(u: U, ids: string[]) {
-  if (!ids.length) return new Map<string, { left: number; orders: number }>();
-  const res = await db.execute(sql`
-    WITH ${ITEM_STATS}
-    SELECT ist.product_id, SUM(ist.qty - ist.delivered) AS left_qty, COUNT(DISTINCT o.id)::int AS orders
-    FROM item_stats ist JOIN purchase_orders o ON o.id = ist.order_id
-    WHERE o.deleted_at IS NULL AND ${orderScope(u)} AND ${IN_WORK} AND NOT ist.is_closed AND ist.qty > ist.delivered
-      AND ist.product_id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
-    GROUP BY ist.product_id`);
-  return new Map((res.rows as { product_id: string; left_qty: string; orders: number }[]).map((r) => [r.product_id, { left: Number(r.left_qty), orders: r.orders }]));
-}
 
 async function Expected({ sp, all, opts, u }: { sp: SP; uId: string; all: boolean; opts: Opts; u: U }) {
   const d = today();
@@ -149,6 +144,42 @@ async function Expected({ sp, all, opts, u }: { sp: SP; uId: string; all: boolea
   );
 }
 
+/** Сколько каждого товара ещё ждём суммарно по всем заказам в работе */
+function Products({ sp, all, opts, lines }: { sp: SP; all: boolean; opts: Opts; lines: ExpectedLine[] }) {
+  const product = qp(sp, "product");
+  const rows = byProduct(filterExpected(lines, { q: qp(sp, "q"), supplier: qp(sp, "supplier"), buyer: qp(sp, "buyer"), product }), today());
+  const only = product && opts.products.find((p) => p.id === product)?.name;
+  return (
+    <>
+      <FilterBar base="/deliveries?tab=products" sp={sp} keep={["tab"]}>
+        <SearchInput sp={sp} placeholder="Название товара" />
+        <FSelect searchable name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />
+        <FSelect searchable name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
+        {all && <FSelect searchable name="buyer" sp={sp} placeholder="Все закупщики" options={opt(opts.buyers)} />}
+      </FilterBar>
+      <Card pad={false}>
+        {rows.length === 0 ? (
+          <Empty>{only ? `«${only}»: заказов в работе нет, ждать нечего` : "Ничего не ждём: заказов в работе нет"}</Empty>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Товар</Th>
+                <Th right>Заказано</Th>
+                <Th right>Пришло</Th>
+                <Th right>Осталось</Th>
+                <Th right>Просрочено</Th>
+                <Th>Ближайшая дата</Th>
+              </tr>
+            </thead>
+            <ProductRows key={JSON.stringify(sp)} rows={rows} openAll={!!product} />
+          </Table>
+        )}
+      </Card>
+    </>
+  );
+}
+
 async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: U }) {
   const { page, limit, offset } = pageParams(sp);
   const w = [sql`d.deleted_at IS NULL`, sql`o.deleted_at IS NULL`, orderScope(u)];
@@ -167,8 +198,8 @@ async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: 
   const res = await db.execute(sql`
     SELECT d.id, d.date, d.date_assumed, d.waybill_number, o.id AS order_id, o.number, o.invoice_number, o.invoice_date, s.name AS supplier, u.name AS who,
       -- товары поставки: одинаковые позиции сложены
-      (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'unit', t.unit, 'qty', t.qty) ORDER BY t.name)
-        FROM (SELECT pr.id, pr.name, pr.unit, SUM(di.qty) AS qty FROM delivery_items di JOIN products pr ON pr.id = di.product_id WHERE di.delivery_id = d.id GROUP BY pr.id) t) AS items,
+      (SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'qty', t.qty) ORDER BY t.name)
+        FROM (SELECT pr.id, pr.name, SUM(di.qty) AS qty FROM delivery_items di JOIN products pr ON pr.id = di.product_id WHERE di.delivery_id = d.id GROUP BY pr.id) t) AS items,
       (SELECT SUM(di.qty) FROM delivery_items di WHERE di.delivery_id = d.id) AS qty,
       (SELECT SUM(di.qty * COALESCE(di.price,0)) FROM delivery_items di WHERE di.delivery_id = d.id) AS amount,
       COUNT(*) OVER()::int AS total
@@ -176,11 +207,10 @@ async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: 
     LEFT JOIN users u ON u.id = d.created_by_id
     WHERE ${sql.join(w, sql` AND `)}
     ORDER BY d.date DESC, o.number DESC LIMIT ${limit} OFFSET ${offset}`);
-  const rows = res.rows as { id: string; date: string; date_assumed: boolean; waybill_number: string | null; order_id: string; number: number; invoice_number: string | null; invoice_date: string | null; supplier: string; who: string | null; items: { id: string; name: string; unit: string | null; qty: number }[] | null; qty: string; amount: string; total: number }[];
-  const left = await remainingByProduct(u, [...new Set(rows.flatMap((r) => (r.items ?? []).map((i) => i.id)))]);
+  const rows = res.rows as { id: string; date: string; date_assumed: boolean; waybill_number: string | null; order_id: string; number: number; invoice_number: string | null; invoice_date: string | null; supplier: string; who: string | null; items: { id: string; name: string; qty: number }[] | null; qty: string; amount: string; total: number }[];
   return (
     <>
-      <FilterBar base="/deliveries" sp={sp} keep={["tab"]}>
+      <FilterBar base="/deliveries?tab=log" sp={sp} keep={["tab"]}>
         <SearchInput sp={sp} placeholder="Поставщик, накладная, счёт" />
         <FSelect searchable name="supplier" sp={sp} placeholder="Все поставщики" options={opt(opts.suppliers)} />
         <FSelect searchable name="product" sp={sp} placeholder="Все товары" options={opt(opts.products)} />
@@ -224,26 +254,14 @@ async function Log({ sp, all, opts, u }: { sp: SP; all: boolean; opts: Opts; u: 
                   </Td>
                   <Td className="max-w-48 truncate">{r.supplier}</Td>
                   <Td className="text-xs text-slate-600">
-                    {(r.items ?? []).map((it) => {
-                      const l = left.get(it.id);
-                      return (
-                        <div key={it.id} className="flex flex-wrap items-baseline gap-x-2">
-                          <span>
-                            {it.name}
-                            {r.items!.length > 1 && <span className="text-slate-400"> · {fmtQty(it.qty)}</span>}
-                          </span>
-                          {l ? (
-                            <span className="whitespace-nowrap font-medium text-amber-700" title={`Ещё не пришло суммарно по всем заказам в работе (заказов: ${l.orders})`}>
-                              осталось {fmtQty(l.left)} {it.unit && it.unit !== "шт" ? it.unit : "шт."}
-                            </span>
-                          ) : (
-                            <span className="whitespace-nowrap text-emerald-700" title="По всем заказам в работе этот товар пришёл полностью">
-                              всё пришло
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
+                    {(r.items ?? []).map((it) => (
+                      <div key={it.id}>
+                        <Link href={`/deliveries?tab=products&product=${it.id}`} className="hover:text-brand-700 hover:underline" title="Сколько этого товара ещё ждём">
+                          {it.name}
+                        </Link>
+                        {r.items!.length > 1 && <span className="text-slate-400"> · {fmtQty(it.qty)}</span>}
+                      </div>
+                    ))}
                   </Td>
                   <Td right>{fmtQty(r.qty)}</Td>
                   <Td right>{fmtMoney(r.amount)}</Td>

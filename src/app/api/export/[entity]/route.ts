@@ -8,6 +8,8 @@ import { supplierList } from "@/lib/services/suppliers";
 import { allProductsAvg } from "@/lib/services/prices";
 import { ORDER_PAY_LABEL, ORDER_STATUS_LABEL, PAYMENT_TYPE_LABEL, SUPPLIER_STATUS_LABEL, today, orderNo } from "@/lib/format";
 import { buildXlsx, xlsxResponse } from "@/lib/xlsx";
+import { byProduct, filterExpected } from "@/lib/expected";
+import { expectedLines } from "@/lib/services/expected";
 import type { SP } from "@/components/list";
 
 /** Экспорт таблиц в Excel с теми же фильтрами и правами, что на странице */
@@ -47,6 +49,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ entity: 
       WHERE ${sql.join(w, sql` AND `)} ORDER BY d.date DESC`);
     const buf = await buildXlsx([{ name: "Поставки", columns: [{ header: "Дата поставки", key: "date", fmt: "date" }, { header: "Заказ", key: "no" }, { header: "Счёт", key: "invoice_number" }, { header: "Поставщик", key: "supplier", width: 36 }, { header: "Товар", key: "product", width: 40 }, { header: "Кол-во", key: "qty", fmt: "qty" }, { header: "Цена", key: "price", fmt: "price" }, { header: "Сумма", key: "amount", fmt: "money" }, { header: "Накладная", key: "waybill_number" }, { header: "Дата", key: "assumed" }, { header: "Кто", key: "who" }], rows: res.rows as Record<string, unknown>[] }]);
     return xlsxResponse(buf, `Поставки ${d}.xlsx`);
+  }
+
+  if (entity === "expected") {
+    const rows = byProduct(filterExpected(await expectedLines(u), { q: q("q"), supplier: q("supplier"), buyer: q("buyer"), product: q("product") }), d);
+    const num = (header: string, key: string) => ({ header, key, fmt: "qty" as const });
+    const buf = await buildXlsx([
+      { name: "По товарам", columns: [{ header: "Товар", key: "product", width: 44 }, { header: "Ед.", key: "unit" }, num("Заказано", "ordered"), num("Пришло", "delivered"), num("Осталось", "left"), num("Просрочено", "overdue"), { header: "Просрочено с", key: "overdueSince", fmt: "date" }, { header: "Ближайшая дата", key: "nextDue", fmt: "date" }], rows: rows.map((r) => ({ ...r, lines: undefined })) },
+      { name: "По заказам", columns: [{ header: "Товар", key: "product", width: 44 }, { header: "Заказ", key: "no" }, { header: "Счёт", key: "invoiceNumber" }, { header: "Поставщик", key: "supplier", width: 36 }, num("Заказано", "qty"), num("Пришло", "delivered"), num("Осталось", "left"), { header: "Срок", key: "due", fmt: "date" }, { header: "Просрочено", key: "late" }], rows: rows.flatMap((r) => r.lines.map((l) => ({ ...l, no: orderNo(l.number), late: l.isOverdue ? "да" : "" }))) },
+    ]);
+    return xlsxResponse(buf, `Осталось получить ${d}.xlsx`);
   }
 
   if (entity === "payments") {
