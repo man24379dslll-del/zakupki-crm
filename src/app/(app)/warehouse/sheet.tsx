@@ -4,7 +4,9 @@ import type { ActionResult } from "@/components/client";
 import { btnClass, cn } from "@/components/ui";
 import { fmtCount, fmtTime, nextCode, parseCount, parseTime } from "@/lib/warehouse/month";
 import type { SheetKind } from "@/lib/services/warehouse";
+import type { GoodsSheet } from "@/lib/warehouse/goods";
 import { saveSheetAction } from "./actions";
+import { saveGoodsSheetAction } from "./goods/actions";
 
 export interface SheetRow {
   id: string;
@@ -18,13 +20,16 @@ export interface SheetCol {
   weekend?: boolean;
 }
 type Edit = { was: string; now: string };
+const GOODS: string[] = ["moves", "count"] satisfies GoodsSheet[];
+/** столько строк рисуем сразу: с полями на все 500 товаров ввод заметно тормозит */
+const FIRST = 100;
 
 const CODE_TONE: Record<string, string> = { Р: "bg-emerald-50 text-emerald-800", В: "bg-slate-100 text-slate-500", О: "bg-blue-50 text-blue-700", Б: "bg-rose-50 text-rose-700" };
 
 /** Ответ сервера не пришёл (пропала связь, обновляется программа) — таблица и введённое остаются на экране */
 async function save(prev: ActionResult, fd: FormData): Promise<ActionResult> {
   try {
-    return await saveSheetAction(prev, fd);
+    return await (GOODS.includes(String(fd.get("kind"))) ? saveGoodsSheetAction : saveSheetAction)(prev, fd);
   } catch {
     return { error: "Нет ответа от программы. Введённое не потеряно: проверьте интернет и нажмите «Сохранить» ещё раз" };
   }
@@ -46,8 +51,11 @@ export function Sheet({
   today,
   colTotals = true,
   rowTotals = true,
+  head = "Сотрудник",
+  search,
+  info,
 }: {
-  kind: SheetKind;
+  kind: SheetKind | GoodsSheet;
   month: string;
   draftKey: string;
   rows: SheetRow[];
@@ -61,6 +69,12 @@ export function Sheet({
   today?: string;
   colTotals?: boolean;
   rowTotals?: boolean;
+  /** заголовок первого столбца */
+  head?: string;
+  /** поиск по строкам и «только заполненные» — для длинных списков */
+  search?: boolean;
+  /** справочный столбец после названия: id строки → текст */
+  info?: { label: string; values: Record<string, string> };
 }) {
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [restored, setRestored] = useState(false);
@@ -71,10 +85,17 @@ export function Sheet({
   const store = `wh:${kind}:${draftKey}`;
   const isTime = kind === "timesheet";
   const isCode = kind === "schedule";
+  const isCount = kind === "count";
+  const [find, setFind] = useState("");
+  const [onlyFilled, setOnlyFilled] = useState(false);
+  const [all, setAll] = useState(false);
   const parse = isTime ? parseTime : parseCount;
   const norm = (v: string) => {
     if (isCode) return v;
+    // пересчёт: пусто — «не считали», ноль — «товара нет»
+    if (isCount && !v.trim()) return "";
     const n = parse(v);
+    if (isCount && n !== null) return String(n);
     return n === null ? v.trim() : isTime ? fmtTime(n) : fmtCount(n);
   };
   const bad = (v: string) => !isCode && parse(v) === null;
@@ -142,6 +163,13 @@ export function Sheet({
     };
   }, [count]);
 
+  const words = find.toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean);
+  const keysOf = (r: SheetRow) => cols.map((c) => `${r.id}|${c.key}`);
+  // строка с ошибкой видна всегда: иначе её не найти из-за поиска
+  const wrong = (r: SheetRow) => errors > 0 && keysOf(r).some((k) => edits[k] && bad(edits[k].now));
+  const found = !search ? rows : rows.filter((r) => ((!words.length || words.every((w) => r.name.toLowerCase().replace(/ё/g, "е").includes(w))) && (!onlyFilled || keysOf(r).some((k) => get(k)))) || wrong(r));
+  const shown = !search || all ? found : found.filter((r, i) => i < FIRST || wrong(r));
+
   function change(list: [string, string][]) {
     setHideMsg(true);
     setEdits((prev) => {
@@ -177,7 +205,7 @@ export function Sheet({
     const list: [string, string][] = [];
     text.split("\n").forEach((line, i) =>
       line.split("\t").forEach((v, j) => {
-        const k = rows[r + i] && cols[c + j] && `${rows[r + i].id}|${cols[c + j].key}`;
+        const k = found[r + i] && cols[c + j] && `${found[r + i].id}|${cols[c + j].key}`;
         if (k && !lockedSet.has(k)) list.push([k, norm(v)]);
       }),
     );
@@ -190,17 +218,28 @@ export function Sheet({
   };
   const works = (keys: string[]) => keys.filter((k) => get(k) === "Р").length || "—";
   const total = isCode ? works : sum;
-  const wide = cols.length <= 6;
+  const wide = cols.length <= 7;
   const msg = hideMsg ? undefined : state || undefined;
 
   return (
     <div>
       {restored && count > 0 && <div className="mx-4 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Здесь остались несохранённые изменения с прошлого раза: {count}. Проверьте их и нажмите «Сохранить».</div>}
-      <div className="max-h-[calc(100vh-17rem)] overflow-auto">
+      {search && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-2.5">
+          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Найти товар…" aria-label="Найти товар" className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-brand-500 focus:outline-none sm:w-72" />
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={onlyFilled} onChange={(e) => setOnlyFilled(e.target.checked)} />
+            Только заполненные
+          </label>
+          <span className="text-xs text-slate-500">Показано {shown.length} из {rows.length}</span>
+        </div>
+      )}
+      <div className={cn("overflow-auto", search ? "max-h-[max(16rem,calc(100vh-25rem))]" : "max-h-[calc(100vh-17rem)]")}>
         <table ref={table} className={cn("border-separate border-spacing-0 text-sm", wide ? "min-w-full" : "")}>
           <thead>
             <tr>
-              <th className="sticky left-0 top-0 z-20 min-w-40 border-b border-r border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs font-semibold text-slate-600 sm:min-w-52">Сотрудник</th>
+              <th className="sticky left-0 top-0 z-20 min-w-40 border-b border-r border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs font-semibold text-slate-600 sm:min-w-52">{head}</th>
+              {info && <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-right text-xs font-semibold text-slate-600">{info.label}</th>}
               {cols.map((c) => (
                 <th key={c.key} data-today={c.key === today || undefined} className={cn("sticky top-0 z-10 border-b border-slate-200 px-1 py-1.5 text-center text-xs font-semibold", c.weekend ? "bg-rose-50 text-rose-700" : "bg-slate-50 text-slate-600", c.key === today && "underline decoration-brand-500 decoration-2 underline-offset-2")}>
                   {c.label}
@@ -211,14 +250,14 @@ export function Sheet({
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, ri) => {
-              const keys = cols.map((c) => `${r.id}|${c.key}`);
+            {shown.map((r, ri) => {
+              const keys = keysOf(r);
               return (
                 <tr key={r.id} className="group">
                   <td className="sticky left-0 z-10 border-b border-r border-slate-100 bg-white px-3 py-1 group-hover:bg-slate-50">
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-slate-800">{r.name}</div>
+                        <div className={cn("font-medium text-slate-800", search ? "line-clamp-2 max-w-40 sm:max-w-sm" : "truncate")} title={r.name}>{r.name}</div>
                         {r.sub && <div className="truncate text-xs text-slate-500">{r.sub}</div>}
                       </div>
                       {isCode && !readOnly && (
@@ -228,6 +267,7 @@ export function Sheet({
                       )}
                     </div>
                   </td>
+                  {info && <td className={cn("whitespace-nowrap border-b border-slate-100 px-3 py-1 text-right tabular-nums", info.values[r.id]?.startsWith("-") ? "font-semibold text-rose-700" : "text-slate-600")}>{info.values[r.id] ?? "—"}</td>}
                   {cols.map((c, ci) => {
                     const k = keys[ci];
                     const v = get(k);
@@ -279,6 +319,7 @@ export function Sheet({
             <tfoot>
               <tr>
                 <td className="sticky bottom-0 left-0 z-20 border-r border-t border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600">{isCode ? "Работают" : "Итого"}</td>
+                {info && <td className="sticky bottom-0 z-10 border-t border-slate-200 bg-slate-50" />}
                 {cols.map((c) => (
                   <td key={c.key} className="sticky bottom-0 z-10 whitespace-nowrap border-t border-slate-200 bg-slate-50 px-0.5 py-1.5 text-center text-xs font-medium tabular-nums text-slate-700">{total(rows.map((r) => `${r.id}|${c.key}`))}</td>
                 ))}
@@ -287,7 +328,15 @@ export function Sheet({
             </tfoot>
           )}
         </table>
+        {search && !shown.length && <div className="px-4 py-8 text-center text-sm text-slate-500">Ничего не найдено</div>}
       </div>
+      {shown.length < found.length && (
+        <div className="border-t border-slate-100 px-4 py-2 text-sm">
+          <button type="button" className="text-brand-700 hover:underline" onClick={() => setAll(true)}>
+            Показать все: {found.length}
+          </button>
+        </div>
+      )}
       {!readOnly && (
         <div className="space-y-2 border-t border-slate-200 px-4 py-3">
           <div className="flex flex-wrap items-center gap-3" aria-live="polite">

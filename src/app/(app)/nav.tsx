@@ -59,7 +59,7 @@ export function NavLinks({ items }: { items: NavItem[] }) {
   return (
     <nav className="space-y-0.5 px-2">
       {items.map((it) => {
-        const active = it.href === "/" ? path === "/" : it.href === "/stock" ? path === "/stock" || /^\/stock\/[wp]\//.test(path) : path.startsWith(it.href);
+        const active = it.href === "/" ? path === "/" : it.href === "/stock" ? path === "/stock" || /^\/stock\/[wp]\//.test(path) : it.href === "/warehouse/goods" ? path === it.href || path.startsWith("/warehouse/goods/p/") : path.startsWith(it.href);
         const Icon = icons[it.icon];
         return (
           <Link

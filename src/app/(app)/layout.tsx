@@ -52,6 +52,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (stockView || stockCount) modules.push("stock");
   // склад Балашихи: сотрудники и зарплата; суммы — отдельным правом
   const whItems: NavItem[] = [];
+  if (can(u, PERMS.whGoods))
+    whItems.push(
+      { href: "/warehouse/goods", label: "Остатки товара", icon: "boxes" },
+      { href: "/warehouse/goods/moves", label: "Движение за день", icon: "truck" },
+      { href: "/warehouse/goods/count", label: "Пересчёт", icon: "count" },
+      { href: "/warehouse/goods/list", label: "Список товаров", icon: "box" },
+    );
   if (can(u, PERMS.whStaff))
     whItems.push(
       { href: "/warehouse/timesheet", label: "Табель", icon: "clock" },

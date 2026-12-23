@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { inputClass } from "@/components/ui";
 
 /** Выбор дня. Переход — обычной ссылкой, чтобы сработало предупреждение о несохранённом; с паузой — пока дату набирают с клавиатуры */
-export function DayPicker({ date, max }: { date: string; max: string }) {
+export function DayPicker({ date, max, base = "/warehouse/output" }: { date: string; max: string; base?: string }) {
   const [v, setV] = useState(date);
   const link = useRef<HTMLAnchorElement>(null);
   useEffect(() => setV(date), [date]);
@@ -19,7 +19,7 @@ export function DayPicker({ date, max }: { date: string; max: string }) {
   return (
     <>
       <input type="date" aria-label="День" value={v} max={max} onChange={(e) => setV(e.target.value)} className={inputClass + " !w-40 !py-1"} />
-      <Link ref={link} href={`/warehouse/output?date=${v || date}`} className="hidden" aria-hidden tabIndex={-1} />
+      <Link ref={link} href={`${base}?date=${v || date}`} className="hidden" aria-hidden tabIndex={-1} />
     </>
   );
 }

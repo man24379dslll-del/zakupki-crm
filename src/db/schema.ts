@@ -813,6 +813,46 @@ export const whClosedMonths = pgTable("wh_closed_months", {
   closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/// товары склада Балашихи: свой список, с «Товарами» закупок и с СРМ не связан
+export const whGoods = pgTable("wh_goods", {
+  id: id(),
+  name: text("name").notNull(),
+  key: text("key").notNull().unique(),
+  category: text("category"),
+  /// канал сбыта: Поля, ЗДР, каталог…
+  channel: text("channel"),
+  /// пометка из таблицы склада: СНЯТО, ТЕСТ
+  mark: text("mark"),
+  /// скрытый товар не предлагается в таблицах ввода
+  isActive: boolean("is_active").notNull().default(true),
+  createdById: uuid("created_by_id").references(() => users.id),
+  createdAt: created(),
+});
+
+/// движение товара за день, штук; виды — MOVES из src/lib/warehouse/goods.ts. Остаток не хранится, считается от последнего пересчёта
+export const whGoodsMoves = pgTable(
+  "wh_goods_moves",
+  {
+    goodsId: uuid("goods_id").notNull().references(() => whGoods.id),
+    date: date("date").notNull(),
+    kind: text("kind").$type<"income" | "returned" | "shipped" | "sent" | "defect" | "scrapped">().notNull(),
+    qty: integer("qty").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.goodsId, t.date, t.kind] }), index("wh_goods_moves_date_idx").on(t.date)],
+);
+
+/// пересчёт на конец дня; null — не считали (это не ноль)
+export const whGoodsCounts = pgTable(
+  "wh_goods_counts",
+  {
+    goodsId: uuid("goods_id").notNull().references(() => whGoods.id),
+    date: date("date").notNull(),
+    qty: integer("qty"),
+    defect: integer("defect"),
+  },
+  (t) => [primaryKey({ columns: [t.goodsId, t.date] }), index("wh_goods_counts_date_idx").on(t.date)],
+);
+
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
