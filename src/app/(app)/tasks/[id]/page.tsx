@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
@@ -15,6 +15,7 @@ import { MentionTextarea, Watchers } from "@/components/people";
 import { activePeople, canSeeTask, taskWatchers } from "@/lib/services/tasks";
 import { mentionParts } from "@/lib/mentions";
 import { PurchaseBlock } from "./purchase-block";
+import { MarkRead } from "./mark-read";
 
 export const metadata = { title: "Задача" };
 
@@ -28,7 +29,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const t = res.rows[0] as (Record<string, string | null> & { creator_active: boolean }) | undefined;
   if (!t) notFound();
   if (!(await canSeeTask(u, { id, assigneeId: t.assignee_id!, creatorId: t.creator_id! }))) return <Alert tone="red">Нет доступа к этой задаче</Alert>;
-  const [watchers, people] = await Promise.all([taskWatchers(id), activePeople()]);
+  const link = `/tasks/${id}`;
+  const N = schema.notifications;
+  const [watchers, people, unread] = await Promise.all([taskWatchers(id), activePeople(), db.$count(N, and(eq(N.userId, u.id), eq(N.link, link), isNull(N.readAt)))]);
   const comments = await db.select({ c: schema.taskComments, who: schema.users.name }).from(schema.taskComments).innerJoin(schema.users, eq(schema.users.id, schema.taskComments.authorId)).where(eq(schema.taskComments.taskId, id)).orderBy(asc(schema.taskComments.createdAt));
   const status = t.status as TaskStatus;
   const overdue = t.due_date && TASK_ACTIVE.includes(status) && new Date(t.due_date) < new Date();
@@ -56,6 +59,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const dueLocal = due ? new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short" }).format(due).split(" ") : ["", ""];
   return (
     <>
+      {unread > 0 && <MarkRead link={link} />}
       <PageHeader help={t.kind === "purchase" ? "purchase-tasks" : "tasks"}
         back={{ href: "/tasks", label: "Задачи" }}
         title={<span className="flex flex-wrap items-center gap-2">{t.title} <Badge tone={TASK_STATUS_TONE[status]}>{TASK_STATUS_LABEL[status]}</Badge>{overdue && <Badge tone="red">просрочена</Badge>}</span>}

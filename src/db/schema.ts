@@ -64,6 +64,8 @@ export const users = pgTable("users", {
   /// удалён из списка сотрудников (только заблокированный); имя остаётся в заказах и истории, восстановление — Настройки → Удалённые
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   mustChangePassword: boolean("must_change_password").notNull().default(false),
+  /// сотрудник отключил письма у себя в профиле (о новых задачах приходят всё равно)
+  emailOff: boolean("email_off").notNull().default(false),
   createdAt: created(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
@@ -450,8 +452,33 @@ export const notifications = pgTable(
     link: text("link"),
     createdAt: created(),
     readAt: timestamp("read_at", { withTimezone: true }),
+    /// письмо поставлено в очередь или не нужно (нет почты, письма отключены, уже прочитано)
+    mailedAt: timestamp("mailed_at", { withTimezone: true }),
   },
   (t) => [index("notif_user_idx").on(t.userId, t.readAt)],
+);
+
+/// Очередь писем сотрудникам; тексты хранятся месяц (src/lib/services/mail.ts)
+export const mailOutbox = pgTable(
+  "mail_outbox",
+  {
+    id: id(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /// now — сразу, comments — комментарии пачкой, digest — утренняя сводка, test — проверочное
+    kind: text("kind").notNull(),
+    toEmail: text("to_email").notNull(),
+    subject: text("subject").notNull(),
+    html: text("html").notNull(),
+    text: text("text").notNull(),
+    createdAt: created(),
+    nextTryAt: timestamp("next_try_at", { withTimezone: true }).notNull().defaultNow(),
+    tries: integer("tries").notNull().default(0),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    /// больше не пробуем: адрес не принимает или кончились попытки
+    failedAt: timestamp("failed_at", { withTimezone: true }),
+    error: text("error"),
+  },
+  (t) => [index("mail_outbox_queue_idx").on(t.nextTryAt).where(sql`sent_at IS NULL AND failed_at IS NULL`)],
 );
 
 /// Журнал действий: кто, что, когда, какие поля и значения до/после

@@ -1,3 +1,4 @@
+import { mailConfig, mailOverview } from "@/lib/services/mail";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { desc, eq, sql } from "drizzle-orm";
@@ -9,14 +10,14 @@ import { listTrash, TRASH_MODULES } from "@/lib/services/trash";
 import { PAY_LOG } from "@/lib/audit";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { storageKind } from "@/lib/storage";
-import { Badge, Card, cn, Empty, Field, Input, PageHeader, Select, Table, Td, Th } from "@/components/ui";
+import { Alert, Badge, Card, cn, Empty, Field, Input, PageHeader, Select, Table, Td, Th } from "@/components/ui";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
 import { ChangesView } from "@/components/blocks";
 import { LogEntry } from "@/components/log-entry";
 import { loadLogDetails } from "@/lib/services/log-details";
 import { Combobox } from "@/components/combobox";
 import { FDate, FilterBar, FSelect, pageParams, Pagination, qp, SearchInput, type SP } from "@/components/list";
-import { mergeRefAction, restoreRecordAction, rollbackImportAction, saveRefAction, saveSettingsAction, toggleRefAction, undoUserDayAction, uploadImportAction } from "../actions";
+import { mergeRefAction, restoreRecordAction, rollbackImportAction, saveRefAction, saveSettingsAction, testMailAction, toggleRefAction, undoUserDayAction, uploadImportAction } from "../actions";
 import { planSize, undoPlan } from "@/lib/services/undo";
 
 export const metadata = { title: "Настройки" };
@@ -205,7 +206,55 @@ async function ParamsTab() {
         </p>
         <a href="/api/backup" className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">⬇ Скачать полную копию данных (Excel)</a>
       </Card>
+      <MailCard />
     </div>
+  );
+}
+
+/** Письма сотрудникам: подключено ли, у кого нет почты, последние отправленные */
+async function MailCard() {
+  const c = mailConfig();
+  const m = await mailOverview();
+  return (
+    <Card title="Письма сотрудникам" className="lg:col-span-2">
+      {c ? (
+        <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+          <Badge tone="green">подключены</Badge>
+          <span className="text-slate-600">Отправитель: {c.from}</span>
+          <ActionForm action={testMailAction}>
+            <SubmitButton size="sm" variant="secondary">Отправить проверочное письмо себе</SubmitButton>
+          </ActionForm>
+        </div>
+      ) : (
+        <div className="mb-3">
+          <Alert>Письма не отправляются: почтовый сервис не подключён. Нужны ключ сервиса и адрес отправителя, их вписывают на сервере в переменные MAIL_API_KEY и MAIL_FROM.</Alert>
+        </div>
+      )}
+      <p className="text-sm text-slate-600">
+        {m.noEmail.length ? <>Почта не указана у {m.noEmail.length} из {m.total}: {m.noEmail.join(", ")}. Добавить можно в «Пользователях».</> : "Почта указана у всех сотрудников."}
+        {m.off.length > 0 && <> Отключили письма у себя: {m.off.join(", ")}.</>}
+      </p>
+      {m.last.length > 0 && (
+        <div className="mt-3">
+          <Table>
+            <thead><tr><Th>Когда</Th><Th>Кому</Th><Th>Тема</Th><Th>Итог</Th></tr></thead>
+            <tbody>
+              {m.last.map((x) => (
+                <tr key={x.id}>
+                  <Td>{fmtDateTime(x.createdAt)}</Td>
+                  <Td>{x.who}</Td>
+                  <Td>{x.subject}</Td>
+                  <Td>
+                    <Badge tone={x.sentAt ? "green" : x.failedAt ? "red" : "amber"}>{x.sentAt ? "отправлено" : x.failedAt ? "не отправлено" : x.error ? "повторим" : "в очереди"}</Badge>
+                    {!x.sentAt && x.error && <div className="mt-0.5 text-xs text-slate-500">{x.error}</div>}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+    </Card>
   );
 }
 

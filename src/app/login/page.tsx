@@ -6,11 +6,13 @@ import { Field, Input } from "@/components/ui";
 import { SantaHat, Snow } from "@/components/new-year";
 import { isNewYear } from "@/lib/season";
 import { today } from "@/lib/format";
+import { safePath } from "@/lib/safe-path";
 
 export const metadata = { title: "Вход" };
 
-export default async function LoginPage() {
-  if (await getCurrentUser()) redirect("/");
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+  const next = safePath((await searchParams).next); // пришли по ссылке из письма — после входа вернём туда
+  if (await getCurrentUser()) redirect(next);
   const ny = isNewYear(today());
   return (
     <div className="flex min-h-screen items-center justify-center px-4">
@@ -25,6 +27,7 @@ export default async function LoginPage() {
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
           <ActionForm action={loginAction} className="space-y-4">
+            <input type="hidden" name="next" value={next} />
             <Field label="Логин">
               <Input name="login" autoComplete="username" required autoFocus />
             </Field>

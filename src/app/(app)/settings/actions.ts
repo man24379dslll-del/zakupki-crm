@@ -1,4 +1,6 @@
 "use server";
+import { isEmail } from "@/lib/mail-text";
+import { sendTestMail } from "@/lib/services/mail";
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -126,6 +128,19 @@ export async function saveSettingsAction(_: ActionResult, fd: FormData): Promise
     await logActivity(db, { userId: u.id, action: "update", entityType: "settings", entityId: "global", summary: `Настройки: окно цен «${mode === "calendar" ? "6 полных месяцев" : "скользящие 6 месяцев"}», срок поставки по умолчанию ${lead} дн.` });
     revalidatePath("/settings", "layout");
     return { ok: "Сохранено" };
+  });
+}
+
+export async function testMailAction(_: ActionResult, _fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await requirePerm(PERMS.settingsEdit);
+    const [me] = await db.select({ email: schema.users.email }).from(schema.users).where(eq(schema.users.id, u.id));
+    const email = me.email?.trim();
+    if (!isEmail(email)) throw new UserError("У вас не указана почта. Добавьте Email себе в «Пользователях»");
+    const r = await sendTestMail(u.id, email);
+    revalidatePath("/settings", "layout");
+    if (!r.ok) throw new UserError(`Письмо не ушло: ${r.error}`);
+    return { ok: `Отправлено на ${email}. Нет во входящих — проверьте «Спам»` };
   });
 }
 

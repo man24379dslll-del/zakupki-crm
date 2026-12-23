@@ -5,6 +5,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { clientIp, createSession, destroySession, getCurrentUser, hashPassword, requireUser, verifyPassword } from "@/lib/auth";
 import { logActivity } from "@/lib/audit";
+import { safePath } from "@/lib/safe-path";
 import type { ActionResult } from "@/components/client";
 
 // простая защита от перебора паролей: 5 неудачных попыток за 10 минут на логин
@@ -27,7 +28,7 @@ export async function loginAction(_: ActionResult, fd: FormData): Promise<Action
   await createSession(u.id);
   await db.update(schema.users).set({ lastLoginAt: new Date() }).where(eq(schema.users.id, u.id));
   await logActivity(db, { userId: u.id, action: "login", entityType: "user", entityId: u.id, summary: "Вход в систему", ip: await clientIp() });
-  redirect(u.mustChangePassword ? "/profile?first=1" : "/");
+  redirect(u.mustChangePassword ? "/profile?first=1" : safePath(fd.get("next")));
 }
 
 export async function logoutAction() {
@@ -69,6 +70,23 @@ export async function markNotificationsRead() {
   if (!u) return;
   await db.update(schema.notifications).set({ readAt: new Date() }).where(and(eq(schema.notifications.userId, u.id), isNull(schema.notifications.readAt)));
   revalidatePath("/notifications");
+}
+
+/** Открыл задачу — уведомления о ней прочитаны (и письмо о комментариях уже не нужно) */
+export async function markLinkRead(link: string) {
+  const u = await getCurrentUser();
+  if (!u) return;
+  await db.update(schema.notifications).set({ readAt: new Date() }).where(and(eq(schema.notifications.userId, u.id), eq(schema.notifications.link, String(link)), isNull(schema.notifications.readAt)));
+  revalidatePath("/", "layout");
+}
+
+export async function saveMailPrefAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  const u = await requireUser("anyRole");
+  const on = fd.get("mailOn") === "on";
+  await db.update(schema.users).set({ emailOff: !on }).where(eq(schema.users.id, u.id));
+  await logActivity(db, { userId: u.id, action: "update", entityType: "user", entityId: u.id, summary: on ? "Включил(а) письма на почту" : "Отключил(а) письма на почту" });
+  revalidatePath("/profile");
+  return { ok: on ? "Письма включены" : "Письма отключены. О новых задачах они всё равно приходят" };
 }
 
 void sql;

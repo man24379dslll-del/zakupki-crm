@@ -134,6 +134,13 @@
       "when": 1798022777666,
       "tag": "0018_warehouse_head_role",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798027654470,
+      "tag": "0019_mail",
+      "breakpoints": true
     }
   ]
 }

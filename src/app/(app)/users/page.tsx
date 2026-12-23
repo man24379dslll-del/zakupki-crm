@@ -65,7 +65,7 @@ export default async function UsersPage() {
           <Field label="Должность"><Input name="position" /></Field>
           <Field label="Пароль" hint="пусто — сгенерировать"><Input name="password" /></Field>
           <Field label="Телефон"><Input name="phone" /></Field>
-          <Field label="Email"><Input name="email" type="email" /></Field>
+          <Field label="Email" hint="На него приходят письма о задачах"><Input name="email" type="email" /></Field>
           <div className="flex flex-wrap items-end gap-x-4 gap-y-1 text-xs lg:col-span-3">
             {GRANTABLE.map((p) => (
               <label key={p} className="flex items-center gap-1"><input type="checkbox" name="perm" value={p} /> {PERM_LABELS[p]}</label>

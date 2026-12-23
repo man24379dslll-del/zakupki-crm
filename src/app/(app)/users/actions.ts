@@ -7,9 +7,16 @@ import { clientIp, hashPassword, requirePerm } from "@/lib/auth";
 import { effectivePerms, GRANTABLE, permDelta, PERMS, PERM_LABELS, type Perm, type Role } from "@/lib/permissions";
 import { logActivity } from "@/lib/audit";
 import { fstr, safe, UserError } from "@/lib/forms";
+import { isEmail } from "@/lib/mail-text";
 import { ROLE_LABEL } from "@/lib/format";
 import type { ActionResult } from "@/components/client";
 
+/** На этот адрес уходят письма о задачах, поэтому опечатку ловим сразу */
+const email = (fd: FormData) => {
+  const v = fstr(fd.get("email"));
+  if (v && !isEmail(v)) throw new UserError("Неверный Email. Пример: ivanov@mail.ru");
+  return v;
+};
 const genPassword = () => randomBytes(6).toString("base64url");
 
 export async function createUserAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -28,7 +35,7 @@ export async function createUserAction(_: ActionResult, fd: FormData): Promise<A
     const extra = fd.getAll("perm").map(String).filter((p) => GRANTABLE.includes(p as Perm));
     const [nu] = await db
       .insert(schema.users)
-      .values({ login, name, email: fstr(fd.get("email")), phone: fstr(fd.get("phone")), position: fstr(fd.get("position")), passwordHash: await hashPassword(password), roleId: role.id, extraPermissions: extra, mustChangePassword: true })
+      .values({ login, name, email: email(fd), phone: fstr(fd.get("phone")), position: fstr(fd.get("position")), passwordHash: await hashPassword(password), roleId: role.id, extraPermissions: extra, mustChangePassword: true })
       .returning();
     await logActivity(db, { userId: u.id, action: "create", entityType: "user", entityId: nu.id, summary: `Создан пользователь ${name} (${ROLE_LABEL[roleCode]})`, ip: await clientIp() });
     revalidatePath("/users");
@@ -55,7 +62,7 @@ export async function updateUserAction(_: ActionResult, fd: FormData): Promise<A
       const others = await db.select({ u: schema.users, r: schema.roles }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(and(eq(schema.users.isActive, true), ne(schema.users.id, id)));
       if (!others.some((x) => effectivePerms(x.r.permissions, x.u.extraPermissions, x.u.revokedPermissions).has(PERMS.usersManage))) throw new UserError("Это последний сотрудник, который может управлять пользователями — право снять нельзя");
     }
-    const next = { name: fstr(fd.get("name")) ?? t.u.name, email: fstr(fd.get("email")), phone: fstr(fd.get("phone")), position: fstr(fd.get("position")), roleId: role.id, extraPermissions: extra, revokedPermissions: revoked };
+    const next = { name: fstr(fd.get("name")) ?? t.u.name, email: fstr(fd.get("email")) === t.u.email ? t.u.email : email(fd), phone: fstr(fd.get("phone")), position: fstr(fd.get("position")), roleId: role.id, extraPermissions: extra, revokedPermissions: revoked };
     const changes: Record<string, [unknown, unknown]> = {};
     if (roleChanged) changes["Роль"] = [ROLE_LABEL[t.r.code], ROLE_LABEL[roleCode]];
     const before = effectivePerms(t.r.permissions, t.u.extraPermissions, t.u.revokedPermissions);
