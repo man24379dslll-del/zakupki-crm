@@ -700,6 +700,107 @@ export const stockWriteoffItems = pgTable(
   (t) => [index("stock_writeoff_items_writeoff_idx").on(t.writeoffId)],
 );
 
+// ---------- модуль «Склады» ----------
+/// сотрудники склада: своего входа в программу у них нет, поэтому не users
+export const whEmployees = pgTable("wh_employees", {
+  id: id(),
+  name: text("name").notNull(),
+  position: text("position"),
+  /// точка, где работает
+  site: text("site"),
+  hiredOn: date("hired_on").notNull(),
+  /// последний рабочий день; пусто — работает
+  firedOn: date("fired_on"),
+  createdById: uuid("created_by_id").references(() => users.id),
+  createdAt: created(),
+});
+
+/// табель: отработанное время за день в минутах; нет строки — не работал
+export const whTimesheet = pgTable(
+  "wh_timesheet",
+  {
+    employeeId: uuid("employee_id").notNull().references(() => whEmployees.id),
+    date: date("date").notNull(),
+    minutes: integer("minutes").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.employeeId, t.date] }), index("wh_timesheet_date_idx").on(t.date)],
+);
+
+/// выработка за день, штук
+export const whOutput = pgTable(
+  "wh_output",
+  {
+    employeeId: uuid("employee_id").notNull().references(() => whEmployees.id),
+    date: date("date").notNull(),
+    retail: integer("retail").notNull().default(0),
+    wholesale: integer("wholesale").notNull().default(0),
+    ft: integer("ft").notNull().default(0),
+    catalog: integer("catalog").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.employeeId, t.date] }), index("wh_output_date_idx").on(t.date)],
+);
+
+export const whComplaints = pgTable(
+  "wh_complaints",
+  {
+    employeeId: uuid("employee_id").notNull().references(() => whEmployees.id),
+    date: date("date").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.employeeId, t.date] }), index("wh_complaints_date_idx").on(t.date)],
+);
+
+/// график: Р — работа, В — выходной, О — отпуск, Б — больничный
+export const whSchedule = pgTable(
+  "wh_schedule",
+  {
+    employeeId: uuid("employee_id").notNull().references(() => whEmployees.id),
+    date: date("date").notNull(),
+    code: text("code").$type<"Р" | "В" | "О" | "Б">().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.employeeId, t.date] }), index("wh_schedule_date_idx").on(t.date)],
+);
+
+/// тарифы действуют с месяца month (YYYY-MM) до следующей записи; value — Tariffs из src/lib/warehouse/pay.ts
+export const whTariffs = pgTable("wh_tariffs", {
+  month: text("month").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedById: uuid("updated_by_id").references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/// план на смену, действует с месяца month до следующей записи
+export const whPlans = pgTable("wh_plans", {
+  month: text("month").primaryKey(),
+  retail: integer("retail").notNull(),
+  wholesale: integer("wholesale").notNull(),
+  note: text("note"),
+});
+
+export const whAdvances = pgTable(
+  "wh_advances",
+  {
+    id: id(),
+    employeeId: uuid("employee_id").notNull().references(() => whEmployees.id),
+    /// за какой месяц удержать, YYYY-MM
+    month: text("month").notNull(),
+    date: date("date").notNull(),
+    amount: money("amount").notNull(),
+    note: text("note"),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: created(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [index("wh_advances_month_idx").on(t.month)],
+);
+
+/// закрытые месяцы: табель, выработка, жалобы, авансы и тарифы в них не меняются. Нет строки — месяц открыт
+export const whClosedMonths = pgTable("wh_closed_months", {
+  month: text("month").primaryKey(),
+  closedById: uuid("closed_by_id").references(() => users.id),
+  closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),

@@ -50,6 +50,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const stockView = can(u, PERMS.stockView);
   const stockCount = can(u, PERMS.stockEdit);
   if (stockView || stockCount) modules.push("stock");
+  // склад Балашихи: сотрудники и зарплата; суммы — отдельным правом
+  const whItems: NavItem[] = [];
+  if (can(u, PERMS.whStaff))
+    whItems.push(
+      { href: "/warehouse/timesheet", label: "Табель", icon: "clock" },
+      { href: "/warehouse/output", label: "Выработка", icon: "output" },
+      { href: "/warehouse/complaints", label: "Жалобы", icon: "complaint" },
+      { href: "/warehouse/schedule", label: "График", icon: "schedule" },
+    );
+  if (can(u, PERMS.whPlan)) whItems.push({ href: "/warehouse/plan", label: "План", icon: "plan" });
+  if (can(u, PERMS.whPay)) whItems.push({ href: "/warehouse/pay", label: "Зарплата", icon: "pay" }, { href: "/warehouse/tariffs", label: "Тарифы", icon: "tariff" });
+  if (can(u, PERMS.whStaff)) whItems.push({ href: "/warehouse/staff", label: "Сотрудники", icon: "staff" });
+  if (whItems.length) {
+    modules.push("warehouse");
+    whItems.push({ href: "/warehouse/help", label: "Инструкция", icon: "book" });
+  }
   // пользователи — отдельный модуль: открываются из любого модуля, без переключения
   if (can(u, PERMS.usersManage)) modules.push("users");
   const userItems: NavItem[] = [{ href: "/users", label: "Пользователи", icon: "users" }];
@@ -83,6 +99,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </InModule>
       <InModule module="stock">
         <NavLinks items={stockItems} />
+      </InModule>
+      <InModule module="warehouse">
+        <NavLinks items={whItems} />
       </InModule>
       <InModule module="users">
         <NavLinks items={userItems} />

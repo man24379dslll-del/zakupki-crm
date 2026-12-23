@@ -3,6 +3,7 @@ import { desc, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
+import { PAY_LOG } from "@/lib/audit";
 import { fmtDate, fmtDateTime, fmtMoney, orderNo } from "@/lib/format";
 import { storageKind } from "@/lib/storage";
 import { Alert, Badge, Card, cn, Empty, Field, Input, PageHeader, Select, Table, Tabs, Td, Th } from "@/components/ui";
@@ -35,7 +36,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <Tabs base="/settings" current={tab} tabs={tabs} />
       {tab === "import" && <ImportTab />}
       {tab === "refs" && <RefsTab />}
-      {tab === "audit" && <AuditTab sp={sp} canUndo={can(u, PERMS.deleteRecords)} />}
+      {tab === "audit" && <AuditTab sp={sp} canUndo={can(u, PERMS.deleteRecords)} canPay={can(u, PERMS.whPay)} />}
       {tab === "deleted" && <DeletedTab />}
       {tab === "params" && <ParamsTab />}
     </>
@@ -81,12 +82,13 @@ async function ImportTab() {
   );
 }
 
-const ENTITY_LABEL: Record<string, string> = { legal: "Юрлицо", direction: "Направление", contract: "Договор", order: "Заказ", delivery: "Поставка", payment: "Оплата", supplier: "Поставщик", product: "Товар", task: "Задача", user: "Пользователь", import: "Импорт", settings: "Настройки", stock: "Остатки" };
+const ENTITY_LABEL: Record<string, string> = { legal: "Юрлицо", direction: "Направление", contract: "Договор", order: "Заказ", delivery: "Поставка", payment: "Оплата", supplier: "Поставщик", product: "Товар", task: "Задача", user: "Пользователь", import: "Импорт", settings: "Настройки", stock: "Остатки", warehouse: "Склад", [PAY_LOG]: "Зарплата склада" };
 const ACTION_LABEL: Record<string, string> = { create: "создание", update: "изменение", delete: "удаление", status: "статус", login: "вход", import: "импорт", rollback: "откат", restore: "восстановление", merge: "объединение", upload: "файл", delivery: "поставка", payment: "оплата" };
 
-async function AuditTab({ sp, canUndo }: { sp: SP; canUndo: boolean }) {
+async function AuditTab({ sp, canUndo, canPay }: { sp: SP; canUndo: boolean; canPay: boolean }) {
   const { page, limit, offset } = pageParams(sp, 100);
-  const w = [sql`TRUE`];
+  // суммы зарплаты склада — только тем, у кого есть право на зарплату
+  const w = [canPay ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`];
   const user = qp(sp, "user");
   if (user) w.push(sql`l.user_id = ${user}`);
   const et = qp(sp, "entity");

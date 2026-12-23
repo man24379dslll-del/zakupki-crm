@@ -2,19 +2,20 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus } from "lucide-react";
+import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard } from "lucide-react";
 
-const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus };
+const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard };
 export type NavItem = { href: string; label: string; icon: keyof typeof icons; badge?: number; badgeTone?: "red" };
 
 /** Модули программы. Новый модуль: добавить сюда, его меню — в layout.tsx, право доступа — в permissions.ts */
-export type ModuleKey = "purchases" | "stock" | "users";
+export type ModuleKey = "purchases" | "stock" | "warehouse" | "users";
 const MODULES: { key: ModuleKey; href: string; label: string; icon: keyof typeof icons }[] = [
   { key: "purchases", href: "/", label: "Закупки", icon: "cart" },
   { key: "stock", href: "/stock", label: "Остатки", icon: "boxes" },
+  { key: "warehouse", href: "/warehouse", label: "Склады", icon: "warehouse" },
   { key: "users", href: "/users", label: "Пользо\u00adватели", icon: "users" }, // мягкий перенос: в полосе справа не помещается
 ];
-const moduleOf = (path: string): ModuleKey => (path === "/stock" || path.startsWith("/stock/") ? "stock" : path === "/users" || path.startsWith("/users/") ? "users" : "purchases");
+const moduleOf = (path: string): ModuleKey => (["stock", "warehouse", "users"] as const).find((m) => path === `/${m}` || path.startsWith(`/${m}/`)) ?? "purchases";
 
 /** Переключатель модулей: полоса справа, на телефоне — кнопки над меню. Один модуль — переключать нечего */
 export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMenu?: boolean }) {

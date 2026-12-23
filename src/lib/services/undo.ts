@@ -1,7 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
-import { logActivity } from "@/lib/audit";
+import { logActivity, PAY_LOG } from "@/lib/audit";
 import { fmtDate, fmtMoney, orderNo } from "@/lib/format";
 import { deliveryHeadline } from "@/lib/history";
 import { recalcOrderStatus } from "./orders";
@@ -43,7 +43,7 @@ export async function undoPlan(userId: string, day: string, tx: Tx | typeof db =
       WHERE d.uploaded_by_id = ${userId} AND d.deleted_at IS NULL AND ${DAY("d.created_at", day)} ORDER BY d.created_at`),
     tx.execute(sql`SELECT t.id, t.title FROM tasks t WHERE t.creator_id = ${userId} AND t.deleted_at IS NULL AND ${DAY("t.created_at", day)} ORDER BY t.created_at`),
     tx.execute(sql`SELECT to_char(l.created_at AT TIME ZONE 'Europe/Moscow', 'HH24:MI') AS at, l.summary FROM activity_logs l
-      WHERE l.user_id = ${userId} AND l.action = 'update' AND ${DAY("l.created_at", day)} ORDER BY l.created_at`),
+      WHERE l.user_id = ${userId} AND l.action = 'update' AND l.entity_type <> ${PAY_LOG} AND ${DAY("l.created_at", day)} ORDER BY l.created_at`),
   ]);
   const its = items.rows as { delivery_id: string; name: string; unit: string; qty: string; price: string | null }[];
   return {

@@ -1,5 +1,8 @@
 import { db, schema, type Tx } from "@/db";
 
+/** Записи журнала с суммами зарплаты и тарифами: показываются только тем, у кого есть право warehouse.pay */
+export const PAY_LOG = "warehouse_pay";
+
 export type Changes = Record<string, [unknown, unknown]>;
 
 /** Сравнивает объект до/после и возвращает только изменённые поля */
