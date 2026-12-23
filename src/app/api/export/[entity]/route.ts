@@ -16,6 +16,7 @@ import type { SP } from "@/components/list";
 export async function GET(req: Request, { params }: { params: Promise<{ entity: string }> }) {
   const u = await getCurrentUser();
   if (!u) return new Response("Требуется вход", { status: 401 });
+  if (u.role === "WAREHOUSE") return new Response("Нет доступа", { status: 403 });
   const { entity } = await params;
   const sp: SP = Object.fromEntries(new URL(req.url).searchParams);
   const q = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");

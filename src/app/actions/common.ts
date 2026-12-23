@@ -36,7 +36,7 @@ export async function logoutAction() {
 }
 
 export async function changePasswordAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
-  const u = await requireUser();
+  const u = await requireUser("anyRole");
   const cur = String(fd.get("current") ?? "");
   const next = String(fd.get("next") ?? "");
   if (next.length < 8) return { error: "Новый пароль — не короче 8 символов" };

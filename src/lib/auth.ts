@@ -64,10 +64,12 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   };
 });
 
-/** Для страниц: нет сессии → на вход */
-export async function requireUser(): Promise<SessionUser> {
+/** Для страниц: нет сессии → на вход. Роль «Склад» по умолчанию не пускаем: у неё открыт только модуль «Склады».
+ *  "anyRole" — для общих страниц (профиль, уведомления) и там, где дальше проверяется право */
+export async function requireUser(who?: "anyRole"): Promise<SessionUser> {
   const u = await getCurrentUser();
   if (!u) redirect("/login");
+  if (u.role === "WAREHOUSE" && who !== "anyRole") redirect("/warehouse");
   return u;
 }
 
@@ -79,14 +81,14 @@ export class AccessError extends Error {
 
 /** Для серверных действий и страниц: проверка права на сервере */
 export async function requirePerm(p: Perm): Promise<SessionUser> {
-  const u = await requireUser();
+  const u = await requireUser("anyRole");
   if (!can(u, p)) throw new AccessError();
   return u;
 }
 
 /** Для страниц: нет права — понятная страница «Нет доступа» вместо ошибки */
 export async function requirePagePerm(p: Perm): Promise<SessionUser> {
-  const u = await requireUser();
+  const u = await requireUser("anyRole");
   if (!can(u, p)) redirect(`/no-access?perm=${encodeURIComponent(p)}`);
   return u;
 }

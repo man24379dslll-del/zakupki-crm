@@ -23,6 +23,7 @@ export const PERMS = {
   stockView: "stock.view", // модуль «Остатки»: смотреть остатки и заявки
   stockEdit: "stock.edit", // модуль «Остатки»: менять нормы и склады, накладные с данными получателей, назначать и утверждать инвентаризации
   whGoods: "warehouse.goods",
+  whReturns: "warehouse.returns", // модуль «Склады»: возвраты посылок
   whStaff: "warehouse.staff", // модуль «Склады»: сотрудники, табель, выработка, жалобы, график — без сумм
   whPay: "warehouse.pay", // модуль «Склады»: зарплата, авансы и тарифы
   whPlan: "warehouse.plan", // модуль «Склады»: план на смену
@@ -51,6 +52,7 @@ export const PERM_LABELS: Record<Perm, string> = {
   "stock.view": "Модуль «Остатки»: смотреть остатки и заявки",
   "stock.edit": "Модуль «Остатки»: менять нормы, делать накладные, назначать и утверждать инвентаризации и акты списания",
   "warehouse.goods": "Модуль «Склады»: остатки товара, движение за день, перемещения, пересчёт",
+  "warehouse.returns": "Модуль «Склады»: возвраты посылок по ИП",
   "warehouse.staff": "Модуль «Склады»: сотрудники, табель, выработка, жалобы, график (без сумм)",
   "warehouse.pay": "Модуль «Склады»: видеть и считать зарплату, вносить авансы, менять тарифы",
   "warehouse.plan": "Модуль «Склады»: видеть и менять план",
@@ -58,22 +60,26 @@ export const PERM_LABELS: Record<Perm, string> = {
 
 const ALL = Object.values(PERMS) as Perm[];
 /** Модули «Остатки» и «Склады» пока тестовые: не входят ни в одну роль, даже руководителя, — только по галочке у сотрудника */
-const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
+const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
 
-export const ROLE_DEFAULTS: Record<"ADMIN" | "BUYER" | "VIEWER", { name: string; perms: Perm[] }> = {
+export type Role = "ADMIN" | "BUYER" | "VIEWER" | "WAREHOUSE";
+
+export const ROLE_DEFAULTS: Record<Role, { name: string; perms: Perm[] }> = {
   ADMIN: { name: "Администратор / Руководитель", perms: ALL.filter((p) => !BY_HAND.includes(p)) },
   BUYER: { name: "Закупщик", perms: [PERMS.ordersEdit, PERMS.suppliersEdit, PERMS.productsEdit] },
   VIEWER: { name: "Наблюдатель", perms: [] },
+  // видит только модуль «Склады» и в нём только то, что отмечено галочками; остальное закрывает requireUser()
+  WAREHOUSE: { name: "Склад", perms: [] },
 };
 
 /** Права, которые руководитель может выдать закупщику/наблюдателю дополнительно */
-export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
+export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
 
 export interface SessionUser {
   id: string;
   name: string;
   login: string;
-  role: "ADMIN" | "BUYER" | "VIEWER";
+  role: Role;
   perms: Set<string>;
 }
 
@@ -99,6 +105,6 @@ export const PERM_GROUPS: { title: string; perms: Perm[] }[] = [
   { title: "Справочники", perms: [PERMS.suppliersEdit, PERMS.productsEdit, PERMS.productsMerge] },
   { title: "Задачи и аналитика", perms: [PERMS.tasksAssign, PERMS.tasksViewAll, PERMS.statsViewAll] },
   { title: "Модуль «Остатки» (тест)", perms: [PERMS.stockView, PERMS.stockEdit] },
-  { title: "Модуль «Склады» (тест)", perms: [PERMS.whGoods, PERMS.whStaff, PERMS.whPay, PERMS.whPlan] },
+  { title: "Модуль «Склады» (тест)", perms: [PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan] },
   { title: "Управление", perms: [PERMS.usersManage, PERMS.auditView, PERMS.importRun, PERMS.deleteRecords, PERMS.settingsEdit] },
 ];

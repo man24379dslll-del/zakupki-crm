@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { and, eq, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { clientIp, hashPassword, requirePerm } from "@/lib/auth";
-import { effectivePerms, GRANTABLE, permDelta, PERMS, PERM_LABELS, type Perm } from "@/lib/permissions";
+import { effectivePerms, GRANTABLE, permDelta, PERMS, PERM_LABELS, type Perm, type Role } from "@/lib/permissions";
 import { logActivity } from "@/lib/audit";
 import { fstr, safe, UserError } from "@/lib/forms";
 import { ROLE_LABEL } from "@/lib/format";
@@ -42,7 +42,7 @@ export async function updateUserAction(_: ActionResult, fd: FormData): Promise<A
     const id = String(fd.get("id"));
     const [t] = await db.select({ u: schema.users, r: schema.roles }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(eq(schema.users.id, id));
     if (!t) throw new UserError("Пользователь не найден");
-    const roleCode = (fstr(fd.get("role")) ?? t.r.code) as "ADMIN" | "BUYER" | "VIEWER";
+    const roleCode = (fstr(fd.get("role")) ?? t.r.code) as Role;
     if (id === u.id && roleCode !== "ADMIN") throw new UserError("Нельзя снять с себя роль руководителя");
     const [role] = await db.select().from(schema.roles).where(eq(schema.roles.code, roleCode));
     // смена роли — права по умолчанию новой роли (галочки относились к старой); иначе — как отмечено

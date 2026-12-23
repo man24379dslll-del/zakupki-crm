@@ -120,6 +120,13 @@
       "when": 1798017468191,
       "tag": "0016_warehouse_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798021580570,
+      "tag": "0017_warehouse_returns",
+      "breakpoints": true
     }
   ]
 }

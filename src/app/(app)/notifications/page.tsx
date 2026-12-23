@@ -9,7 +9,7 @@ import { Card, Empty, PageHeader, cn, btnClass } from "@/components/ui";
 export const metadata = { title: "Уведомления" };
 
 export default async function Notifications() {
-  const u = await requireUser();
+  const u = await requireUser("anyRole");
   const rows = await db.select().from(schema.notifications).where(eq(schema.notifications.userId, u.id)).orderBy(desc(schema.notifications.createdAt)).limit(100);
   return (
     <>
@@ -17,7 +17,7 @@ export default async function Notifications() {
         title="Уведомления"
         actions={
           <>
-            <Link href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</Link>
+            {u.role !== "WAREHOUSE" && <Link href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</Link>}
             {rows.some((r) => !r.readAt) && <form action={markNotificationsRead}><button className={btnClass("secondary", "sm")}>Отметить все прочитанными</button></form>}
           </>
         }

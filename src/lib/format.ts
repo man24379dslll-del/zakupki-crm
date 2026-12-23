@@ -99,4 +99,4 @@ export const PAYMENT_METHOD_LABEL: Record<string, string> = { BANK: "Безна�
 export const ORDER_PAY_LABEL: Record<string, string> = { BANK: "Безнал", CASH: "Наличные", MIXED: "Комплексная (нал + безнал)" };
 export const SUPPLIER_STATUS_LABEL: Record<string, string> = { NEGOTIATION: "Переговоры", ACTIVE: "Работаем", PAUSED: "Приостановлено", STOPPED: "Прекращено" };
 export const SUPPLIER_STATUS_TONE: Record<string, string> = { NEGOTIATION: "blue", ACTIVE: "green", PAUSED: "amber", STOPPED: "gray" };
-export const ROLE_LABEL: Record<string, string> = { ADMIN: "Руководитель", BUYER: "Закупщик", VIEWER: "Наблюдатель" };
+export const ROLE_LABEL: Record<string, string> = { ADMIN: "Руководитель", BUYER: "Закупщик", VIEWER: "Наблюдатель", WAREHOUSE: "Склад" };

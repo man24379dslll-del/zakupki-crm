@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db";
 import { CHANGELOG } from "./changelog";
 
@@ -20,7 +20,7 @@ export async function announceUpdates() {
     const fresh = CHANGELOG.slice(0, idx === -1 ? CHANGELOG.length : idx).reverse();
     if (!fresh.length) return 0;
 
-    const users = await tx.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.isActive, true));
+    const users = await tx.select({ id: schema.users.id }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(and(eq(schema.users.isActive, true), ne(schema.roles.code, "WAREHOUSE"))); // роли «Склад» закупочные новости не нужны
     for (const r of fresh) {
       if (!users.length) break;
       await tx.insert(schema.notifications).values(

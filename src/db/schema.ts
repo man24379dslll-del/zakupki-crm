@@ -28,7 +28,7 @@ const money = (n: string) => numeric(n, { precision: 16, scale: 2 });
 const priceCol = (n: string) => numeric(n, { precision: 16, scale: 4 });
 
 // ---------- enums ----------
-export const roleCode = pgEnum("role_code", ["ADMIN", "BUYER", "VIEWER"]);
+export const roleCode = pgEnum("role_code", ["ADMIN", "BUYER", "VIEWER", "WAREHOUSE"]);
 export const supplierStatus = pgEnum("supplier_status", ["NEGOTIATION", "ACTIVE", "PAUSED", "STOPPED"]);
 export const orderStatus = pgEnum("order_status", ["DRAFT", "SENT", "CONFIRMED", "AWAITING", "PARTIAL", "DELIVERED", "CANCELLED"]);
 export const paymentType = pgEnum("payment_type", ["ADVANCE", "PARTIAL", "FULL"]);
@@ -884,6 +884,37 @@ export const whTransferLines = pgTable(
     defect: integer("defect"),
   },
   (t) => [primaryKey({ columns: [t.transferId, t.goodsId] }), index("wh_transfer_lines_goods_idx").on(t.goodsId)],
+);
+
+/// возврат — посылка от клиента, а не товар по наименованиям: на остаток и выработку не влияет.
+/// Обработан — есть processed_on. Суммы: null — не указана
+export const whReturns = pgTable(
+  "wh_returns",
+  {
+    id: id(),
+    number: serial("number").notNull().unique(),
+    receivedOn: date("received_on").notNull(),
+    track: text("track"),
+    /// ИП, на которое оформлен заказ
+    owner: text("owner").notNull(),
+    delivery: text("delivery"),
+    reason: text("reason"),
+    quality: text("quality").$type<"good" | "defect" | "mixed">(),
+    processedOn: date("processed_on"),
+    scenario: text("scenario").$type<"refund" | "exchange" | "back" | "other">(),
+    newOrder: text("new_order"),
+    refund: money("refund"),
+    shipping: money("shipping"),
+    commission: money("commission"),
+    backShipping: money("back_shipping"),
+    note: text("note"),
+    /// растёт с каждым изменением: не даёт двоим молча затереть друг друга
+    version: integer("version").notNull().default(1),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: created(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [index("wh_returns_received_idx").on(t.receivedOn)],
 );
 
 export const settings = pgTable("settings", {

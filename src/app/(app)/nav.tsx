@@ -2,9 +2,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard } from "lucide-react";
+import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard, Undo2 } from "lucide-react";
 
-const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard };
+const icons = { home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard, returns: Undo2 };
 export type NavItem = { href: string; label: string; icon: keyof typeof icons; badge?: number; badgeTone?: "red" };
 
 /** Модули программы. Новый модуль: добавить сюда, его меню — в layout.tsx, право доступа — в permissions.ts */

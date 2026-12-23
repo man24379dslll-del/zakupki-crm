@@ -11,7 +11,8 @@ import { ensureTaskReminders } from "@/lib/services/reminders";
 import { ensureContractReminders } from "@/lib/services/contracts";
 import { ensureCountReminders } from "@/lib/services/counts";
 import { orderScope, ORDER_STATS, OVERDUE_SQL } from "@/lib/services/orders";
-import { ROLE_LABEL, today } from "@/lib/format";
+import { addDays, ROLE_LABEL, today } from "@/lib/format";
+import { RETURN_DAYS } from "@/lib/warehouse/returns";
 import { btnClass } from "@/components/ui";
 import { Garland, SantaHat, Snow, SnowToggle } from "@/components/new-year";
 import { isNewYear } from "@/lib/season";
@@ -24,12 +25,15 @@ async function counters(u: SessionUser) {
       (SELECT COUNT(*) FROM purchase_orders o LEFT JOIN order_stats os ON os.order_id = o.id WHERE o.deleted_at IS NULL AND ${orderScope(u)} AND ${OVERDUE_SQL(d)})::int AS overdue,
       -- мои задачи в работе + сданные мне на согласование
       (SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL AND ((assignee_id = ${u.id} AND status IN ('NEW','IN_PROGRESS','WAITING')) OR (creator_id = ${u.id} AND assignee_id <> ${u.id} AND status = 'REVIEW')))::int AS tasks,
-      (SELECT COUNT(*) FROM notifications WHERE user_id = ${u.id} AND read_at IS NULL)::int AS notif`);
-  return res.rows[0] as { overdue: number; tasks: number; notif: number };
+      (SELECT COUNT(*) FROM notifications WHERE user_id = ${u.id} AND read_at IS NULL)::int AS notif,
+      (SELECT COUNT(*) FROM wh_returns WHERE ${can(u, PERMS.whReturns)} AND deleted_at IS NULL AND processed_on IS NULL AND received_on < ${addDays(d, -RETURN_DAYS)}::date)::int AS returns`);
+  return res.rows[0] as { overdue: number; tasks: number; notif: number; returns: number };
 }
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const u = await requireUser();
+  const u = await requireUser("anyRole");
+  // роль «Склад»: ни закупок, ни общего поиска
+  const onlyWarehouse = u.role === "WAREHOUSE";
   await Promise.all([ensureTaskReminders(u.id), ensureContractReminders(), ensureCountReminders()]);
   const c = await counters(u);
 
@@ -46,10 +50,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (can(u, PERMS.settingsEdit) || can(u, PERMS.importRun) || can(u, PERMS.auditView)) items.push({ href: "/settings", label: "Настройки", icon: "settings" });
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 
-  const modules: ModuleKey[] = ["purchases"];
+  const modules: ModuleKey[] = onlyWarehouse ? [] : ["purchases"];
   const stockView = can(u, PERMS.stockView);
   const stockCount = can(u, PERMS.stockEdit);
-  if (stockView || stockCount) modules.push("stock");
+  if ((stockView || stockCount) && !onlyWarehouse) modules.push("stock");
   // склад Балашихи: сотрудники и зарплата; суммы — отдельным правом
   const whItems: NavItem[] = [];
   if (can(u, PERMS.whGoods))
@@ -60,6 +64,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       { href: "/warehouse/goods/count", label: "Пересчёт", icon: "count" },
       { href: "/warehouse/goods/list", label: "Список товаров", icon: "box" },
     );
+  if (can(u, PERMS.whReturns)) whItems.push({ href: "/warehouse/returns", label: "Возвраты", icon: "returns", badge: c.returns, badgeTone: "red" });
   if (can(u, PERMS.whStaff))
     whItems.push(
       { href: "/warehouse/timesheet", label: "Табель", icon: "clock" },
@@ -75,7 +80,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     whItems.push({ href: "/warehouse/help", label: "Инструкция", icon: "book" });
   }
   // пользователи — отдельный модуль: открываются из любого модуля, без переключения
-  if (can(u, PERMS.usersManage)) modules.push("users");
+  if (can(u, PERMS.usersManage) && !onlyWarehouse) modules.push("users");
   const userItems: NavItem[] = [{ href: "/users", label: "Пользователи", icon: "users" }];
   const stockItems: NavItem[] = stockView
     ? [
@@ -102,18 +107,24 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="text-sm font-semibold">CRM закупок</div>
       </div>
       <ModuleSwitcher allowed={modules} inMenu />
-      <InModule module="purchases">
-        <NavLinks items={items} />
-      </InModule>
-      <InModule module="stock">
-        <NavLinks items={stockItems} />
-      </InModule>
-      <InModule module="warehouse">
+      {onlyWarehouse ? (
         <NavLinks items={whItems} />
-      </InModule>
-      <InModule module="users">
-        <NavLinks items={userItems} />
-      </InModule>
+      ) : (
+        <>
+          <InModule module="purchases">
+            <NavLinks items={items} />
+          </InModule>
+          <InModule module="stock">
+            <NavLinks items={stockItems} />
+          </InModule>
+          <InModule module="warehouse">
+            <NavLinks items={whItems} />
+          </InModule>
+          <InModule module="users">
+            <NavLinks items={userItems} />
+          </InModule>
+        </>
+      )}
       <div className="mt-auto border-t border-slate-100 p-3">
         <Link href="/profile" className="block rounded-lg px-2 py-1.5 hover:bg-slate-50">
           <div className="truncate text-sm font-medium text-slate-800">{u.name}</div>
@@ -139,14 +150,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       )}
       <header className="sticky top-0 z-30 flex items-center print:hidden gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
         <MobileNavToggle>{sidebar}</MobileNavToggle>
-        <form action="/search" className="min-w-0 flex-1">
+        {onlyWarehouse ? <div className="flex-1" /> : <><form action="/search" className="min-w-0 flex-1">
           <input name="q" placeholder="Поиск: № заказа, счёт, поставщик, товар" className="w-full max-w-md rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-brand-500 focus:bg-white focus:outline-none" />
         </form>
         <Link href="/calendar" className={btnClass("secondary", "sm")} title="Календарь поставок">
           <CalendarDays size={16} strokeWidth={1.8} className="text-brand-600" />
           <span className="hidden sm:inline">Календарь поставок</span>
-        </Link>
-        {canEdit && (
+        </Link></>}
+        {canEdit && !onlyWarehouse && (
           <InModule module="purchases">
           <div className="hidden gap-1.5 md:flex">
             <Link href="/orders/new" className={btnClass("primary", "sm")}>

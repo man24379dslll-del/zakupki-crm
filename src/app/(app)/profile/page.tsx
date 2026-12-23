@@ -8,7 +8,7 @@ import { Alert, Card, Field, Input, PageHeader } from "@/components/ui";
 export const metadata = { title: "Профиль" };
 
 export default async function Profile({ searchParams }: { searchParams: Promise<{ first?: string }> }) {
-  const u = await requireUser();
+  const u = await requireUser("anyRole");
   const { first } = await searchParams;
   return (
     <>
@@ -25,7 +25,7 @@ export default async function Profile({ searchParams }: { searchParams: Promise<
         <Card title="Мои права">
           <ul className="list-disc space-y-1 pl-5 text-sm">
             {[...u.perms].map((p) => <li key={p}>{PERM_LABELS[p as Perm] ?? p}</li>)}
-            {u.perms.size === 0 && <li>Просмотр своих данных и справочников</li>}
+            {u.perms.size === 0 && u.role !== "WAREHOUSE" && <li>Просмотр своих данных и справочников</li>}
           </ul>
         </Card>
       </div>

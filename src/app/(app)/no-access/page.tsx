@@ -8,7 +8,7 @@ export const metadata = { title: "Нет доступа" };
 
 /** Сюда ведёт requirePagePerm: раздел закрыт правами сотрудника */
 export default async function NoAccess({ searchParams }: { searchParams: Promise<SP> }) {
-  await requireUser();
+  await requireUser("anyRole");
   const perm = qp(await searchParams, "perm") as Perm;
   const label = PERM_LABELS[perm];
   return (
