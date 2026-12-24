@@ -141,6 +141,20 @@
       "when": 1798027654470,
       "tag": "0019_mail",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798090274623,
+      "tag": "0020_contracts",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798124842974,
+      "tag": "0021_contract_approvals",
+      "breakpoints": true
     }
   ]
 }

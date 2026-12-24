@@ -89,13 +89,16 @@ export async function executeTransfer(tx: Tx, orderId: string, toLegalId: string
   const { order, from, to, plan, movedPays } = r;
   const why = { Причина: [null, reason] as [unknown, unknown] };
   const legalChange = { "Наше юрлицо": [legalName(from), legalName(to)] as [unknown, unknown] };
+  // договор заключён с одним нашим юрлицом: на другое он не переходит
+  const [contract] = order.contractId ? await tx.select({ legal: schema.supplierContracts.legalEntityId }).from(schema.supplierContracts).where(eq(schema.supplierContracts.id, order.contractId)) : [];
+  const contractId = contract && (!contract.legal || contract.legal === to.id) ? order.contractId : null;
   const invoice = p.invoiceNumber || p.invoiceDate ? { invoiceNumber: p.invoiceNumber, invoiceDate: p.invoiceDate } : {};
 
   if (plan.mode === "relabel") {
     // оплаты, которые остаются, закрепляем за старым юрлицом явно: пустое поле означало бы «как у заказа»
     await tx.execute(sql`UPDATE payments SET legal_entity_id = ${from.id} WHERE order_id = ${orderId} AND legal_entity_id IS NULL`);
     if (movedPays.length) await tx.update(schema.payments).set({ legalEntityId: to.id }).where(inArray(schema.payments.id, movedPays.map((x) => x.id)));
-    await tx.update(schema.purchaseOrders).set({ legalEntityId: to.id, ...invoice, updatedAt: new Date() }).where(eq(schema.purchaseOrders.id, orderId));
+    await tx.update(schema.purchaseOrders).set({ legalEntityId: to.id, contractId, ...invoice, updatedAt: new Date() }).where(eq(schema.purchaseOrders.id, orderId));
     await logActivity(tx, { userId: actorId, action: "update", entityType: "order", entityId: orderId, summary: `Заказ перенесён на другое юрлицо: ${legalName(from)} → ${legalName(to)}`, changes: { ...legalChange, ...why, "Что сделано": [null, r.lines.join(" ")] } });
     return { newOrderId: null, lines: r.lines, buyerId: order.buyerId, number: order.number };
   }
@@ -108,6 +111,7 @@ export async function executeTransfer(tx: Tx, orderId: string, toLegalId: string
       createdById: actorId,
       supplierId: order.supplierId,
       legalEntityId: to.id,
+      contractId,
       directionId: order.directionId,
       invoiceNumber: p.invoiceNumber,
       invoiceDate: p.invoiceDate,

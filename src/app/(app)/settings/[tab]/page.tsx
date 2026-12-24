@@ -18,6 +18,7 @@ import { loadLogDetails } from "@/lib/services/log-details";
 import { Combobox } from "@/components/combobox";
 import { FDate, FilterBar, FSelect, pageParams, Pagination, qp, SearchInput, type SP } from "@/components/list";
 import { mergeRefAction, restoreRecordAction, rollbackImportAction, saveRefAction, saveSettingsAction, testMailAction, toggleRefAction, undoUserDayAction, uploadImportAction } from "../actions";
+import { contractLogScope } from "@/lib/services/contracts";
 import { planSize, undoPlan } from "@/lib/services/undo";
 
 export const metadata = { title: "Настройки" };
@@ -33,7 +34,7 @@ export default async function SettingsPage({ params, searchParams }: { params: P
       <PageHeader help={s.help} title={s.label} />
       {tab === "import" && <ImportTab />}
       {tab === "refs" && <RefsTab />}
-      {tab === "audit" && <AuditTab sp={sp} canUndo={can(u, PERMS.deleteRecords)} canPay={can(u, PERMS.whPay)} />}
+      {tab === "audit" && <AuditTab sp={sp} u={u} canUndo={can(u, PERMS.deleteRecords)} canPay={can(u, PERMS.whPay)} />}
       {tab === "deleted" && <DeletedTab sp={sp} u={u} />}
       {tab === "params" && <ParamsTab />}
     </>
@@ -82,10 +83,10 @@ async function ImportTab() {
 const ENTITY_LABEL: Record<string, string> = { legal: "Юрлицо", direction: "Направление", contract: "Договор", order: "Заказ", delivery: "Поставка", payment: "Оплата", supplier: "Поставщик", product: "Товар", task: "Задача", user: "Пользователь", import: "Импорт", settings: "Настройки", stock: "Остатки", warehouse: "Склад", [PAY_LOG]: "Зарплата склада" };
 const ACTION_LABEL: Record<string, string> = { create: "создание", update: "изменение", delete: "удаление", status: "статус", login: "вход", import: "импорт", rollback: "откат", restore: "восстановление", merge: "объединение", upload: "файл", delivery: "поставка", payment: "оплата" };
 
-async function AuditTab({ sp, canUndo, canPay }: { sp: SP; canUndo: boolean; canPay: boolean }) {
+async function AuditTab({ sp, u, canUndo, canPay }: { sp: SP; u: SessionUser; canUndo: boolean; canPay: boolean }) {
   const { page, limit, offset } = pageParams(sp, 100);
   // суммы зарплаты склада — только тем, у кого есть право на зарплату
-  const w = [canPay ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`];
+  const w = [canPay ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`, contractLogScope(u)];
   const user = qp(sp, "user");
   if (user) w.push(sql`l.user_id = ${user}`);
   const et = qp(sp, "entity");
@@ -104,7 +105,7 @@ async function AuditTab({ sp, canUndo, canPay }: { sp: SP; canUndo: boolean; can
   ]);
   const rows = res.rows as { id: string; created_at: string; who: string | null; action: string; entity_type: string; entity_id: string; summary: string; changes: unknown; ip: string | null; total: number }[];
   const details = await loadLogDetails(rows.map((r) => r.id));
-  const href = (t: string, id: string) => ({ order: `/orders/${id}`, supplier: `/suppliers/${id}`, product: `/products/${id}`, task: `/tasks/${id}`, import: `/settings/import/${id}` })[t];
+  const href = (t: string, id: string) => ({ contract: `/contracts/${id}`, order: `/orders/${id}`, supplier: `/suppliers/${id}`, product: `/products/${id}`, task: `/tasks/${id}`, import: `/settings/import/${id}` })[t];
   return (
     <>
       <FilterBar base="/settings/audit" sp={sp}>
@@ -393,6 +394,7 @@ async function UndoPanel({ userId, sp, canPay }: { userId: string; sp: SP; canPa
               {section("Заказы (удаляются целиком)", plan.orders)}
               {section("Поставки", plan.deliveries.map((d) => ({ id: d.id, label: `${d.order}: ${d.label}` })))}
               {section("Оплаты", plan.payments)}
+              {section("Договоры", plan.contracts)}
               {section("Документы", plan.documents)}
               {section("Задачи", plan.tasks)}
               {section("Накладные", plan.invoices)}

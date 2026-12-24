@@ -26,6 +26,9 @@ import {
   updateOrderHeaderAction,
 } from "../actions";
 
+import { docTitle } from "@/lib/contracts";
+import { canSeeContracts, contractChoices } from "@/lib/services/contracts";
+import { linkToContractAction } from "../../contracts/actions";
 import { TransferBlock } from "./transfer-block";
 
 export const metadata = { title: "Заказ" };
@@ -103,6 +106,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   // сколько не довезли по закрытым позициям (недопоставка, которую решили не ждать)
   const shortClosed = items.reduce((sum, i) => sum + (i.is_closed ? Math.max(Number(i.qty) - Number(i.delivered), 0) : 0), 0);
 
+  // договор заказа; если не указан, а у поставщика есть договор на такой товар — предложить привязать
+  const [contract] = o.contractId ? await db.select().from(schema.supplierContracts).where(and(eq(schema.supplierContracts.id, o.contractId), isNull(schema.supplierContracts.deletedAt))) : [];
+  const seeContract = !!contract && (await canSeeContracts(u, o.supplierId));
+  const choices = canEdit ? await contractChoices(u, o.supplierId, o.legalEntityId) : [];
+  const fits = !contract && choices.length && o.status !== "CANCELLED"
+    ? ((await db.execute(sql`SELECT DISTINCT COALESCE(c.parent_id, c.id) AS id FROM contract_stages cs JOIN supplier_contracts c ON c.id = cs.contract_id
+        WHERE c.supplier_id = ${o.supplierId} AND c.deleted_at IS NULL AND cs.product_id IN (SELECT product_id FROM purchase_order_items WHERE order_id = ${id})`)).rows as { id: string }[]).map((x) => x.id)
+    : [];
+  const suggest = choices.filter((c) => fits.includes(c.value));
+
   // задачи «Закупка», которые подтверждены этим заказом
   const byTasks = (await db.execute(sql`SELECT t.id, t.title, t.status FROM task_orders x JOIN tasks t ON t.id = x.task_id WHERE x.order_id = ${o.id} AND t.deleted_at IS NULL`)).rows as { id: string; title: string; status: string }[];
   return (
@@ -123,6 +136,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             </Link>{" "}
             · от {fmtDate(o.orderDate)}
             {o.invoiceNumber && ` · счёт № ${o.invoiceNumber}`}
+            {contract && <> · {seeContract ? <Link href={`/contracts/${contract.id}`} className="text-brand-700 hover:underline">{docTitle(contract)}</Link> : docTitle(contract)}{contract.isDraft && <> <Badge tone="amber">не подписан</Badge></>}</>}
             {o.source?.startsWith("import") && <span className="ml-2 text-xs text-slate-400">(импорт из Excel: «{o.source.slice(7).split("!")[0]}», стр. {o.source.split("!")[1]?.split("#")[0]})</span>}
           </>
         }
@@ -159,6 +173,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       />
 
       <TransferBlock orderId={o.id} u={u} />
+      {suggest.length > 0 && (
+        <ActionForm action={linkToContractAction} className="mb-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          <input type="hidden" name="order" value={o.id} />
+          <input type="hidden" name="from" value="order" />
+          <div className="flex flex-wrap items-center gap-2">
+            {suggest.length === 1 ? <><input type="hidden" name="contractId" value={suggest[0].value} />На этот товар есть {suggest[0].label.replace("Договор", "договор")}.</> : <>На этот товар есть договоры: <select name="contractId" className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm">{suggest.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select></>}
+            <SubmitButton size="sm" variant="secondary">Отнести заказ к договору</SubmitButton>
+          </div>
+        </ActionForm>
+      )}
       {byTasks.length > 0 && (
         <div className="mb-3 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-sm text-cyan-900">
           Заказ по задаче:{" "}
@@ -216,6 +240,11 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             <Field label="Общий срок поставки" hint="Свой срок у товара — в «Позициях заказа» → «Редактировать»">
               <Input type="date" name="plannedDeliveryDate" defaultValue={o.plannedDeliveryDate ?? ""} />
             </Field>
+            {choices.length > 0 && (
+              <Field label="Договор">
+                <Select name="contractId" defaultValue={contract?.id ?? ""} placeholder="Без договора" options={contract && !choices.some((c) => c.value === contract.id) ? [{ value: contract.id, label: docTitle(contract) }, ...choices] : choices} />
+              </Field>
+            )}
             <OrderPayFields method={o.paymentMethod} cash={o.cashPlanned === null ? null : String(Number(o.cashPlanned))} className="sm:col-span-2" />
             <Field label="Комментарий" className="sm:col-span-2 lg:col-span-3">
               <Input name="comment" defaultValue={o.comment ?? ""} />

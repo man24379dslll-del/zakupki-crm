@@ -19,6 +19,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
@@ -131,24 +132,134 @@ export const supplierBuyers = pgTable(
   (t) => [primaryKey({ columns: [t.supplierId, t.userId] })],
 );
 
-/// Договоры с поставщиком: история сохраняется, актуальный — последний по дате. Файлы — documents с entity_type = 'contract'
+/// Договоры с поставщиком и допсоглашения к ним (parent_id). Действуют условия последнего документа, прежние остаются в истории.
+/// Расчёты — src/lib/contracts.ts. Файлы — documents с entity_type = 'contract'
 export const supplierContracts = pgTable(
   "supplier_contracts",
   {
     id: id(),
     supplierId: uuid("supplier_id").notNull().references(() => suppliers.id, { onDelete: "cascade" }),
+    /// основной договор, если это допсоглашение
+    parentId: uuid("parent_id").references((): AnyPgColumn => supplierContracts.id, { onDelete: "set null" }),
+    /// наше юрлицо по договору; у допсоглашения пусто — берётся у основного
+    legalEntityId: uuid("legal_entity_id").references(() => legalEntities.id),
     number: text("number"),
     date: date("date"),
     /// null = бессрочный
     validUntil: date("valid_until"),
+    /// допсоглашение не меняет срок договора (valid_until не учитывается)
+    keepsTerm: boolean("keeps_term").notNull().default(false),
     note: text("note"),
     createdById: uuid("created_by_id").references(() => users.id),
     createdAt: created(),
-    /// когда напомнили об окончании (чтобы не повторять)
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /// когда напомнили об окончании — до появления contract_notices; новые напоминания пишутся туда
     remindedAt: timestamp("reminded_at", { withTimezone: true }),
+    /// проект: ещё не подписан. Проект допсоглашения не меняет действующие условия договора
+    isDraft: boolean("is_draft").notNull().default(false),
+    /// когда подписан — отмечается кнопкой «Подписан»; у внесённых сразу подписанными пусто
+    signedOn: date("signed_on"),
+    signedById: uuid("signed_by_id").references(() => users.id),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
   },
-  (t) => [index("contracts_supplier_idx").on(t.supplierId)],
+  (t) => [index("contracts_supplier_idx").on(t.supplierId), index("contracts_parent_idx").on(t.parentId)],
+);
+
+/// Условия из договора или допсоглашения: товар, цена, аванс. График — contract_weeks
+export const contractStages = pgTable(
+  "contract_stages",
+  {
+    id: id(),
+    contractId: uuid("contract_id").notNull().references(() => supplierContracts.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").notNull().references(() => products.id),
+    /// null = цена не указана
+    price: priceCol("price"),
+    advancePercent: numeric("advance_percent", { precision: 5, scale: 2 }).notNull().default("0"),
+    advanceDue: date("advance_due"),
+    /// остаток платится в первый рабочий день недели поставки; отсрочка — через столько дней после её начала
+    restDays: integer("rest_days").notNull().default(0),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [index("contract_stages_contract_idx").on(t.contractId), index("contract_stages_product_idx").on(t.productId)],
+);
+
+export const contractWeeks = pgTable(
+  "contract_weeks",
+  {
+    stageId: uuid("stage_id").notNull().references(() => contractStages.id, { onDelete: "cascade" }),
+    /// первое число месяца, к которому объём отнесён в договоре
+    month: date("month").notNull(),
+    /// номер недели месяца; первая — та, на которую приходится 1-е число
+    week: integer("week").notNull(),
+    startDate: date("start_date").notNull(),
+    /// 0 — допсоглашение отменило объём
+    qty: qty("qty").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.stageId, t.month, t.week] })],
+);
+
+/// Важные даты договора: «до 30.03 согласовать график на второе полугодие»
+export const contractDates = pgTable(
+  "contract_dates",
+  {
+    id: id(),
+    contractId: uuid("contract_id").notNull().references(() => supplierContracts.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    text: text("text").notNull(),
+  },
+  (t) => [index("contract_dates_contract_idx").on(t.contractId)],
+);
+
+/// Отправленные напоминания: каждое — один раз
+export const contractNotices = pgTable(
+  "contract_notices",
+  {
+    contractId: uuid("contract_id").notNull().references(() => supplierContracts.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.contractId, t.key] })],
+);
+
+/// Отправка договора на согласование. Согласуется именно то, что было в этот момент: условия (terms_hash) и файлы
+export const contractApprovals = pgTable(
+  "contract_approvals",
+  {
+    id: id(),
+    contractId: uuid("contract_id").notNull().references(() => supplierContracts.id, { onDelete: "cascade" }),
+    /// PENDING | APPROVED | RETURNED | WITHDRAWN
+    status: text("status").notNull().default("PENDING"),
+    submittedById: uuid("submitted_by_id").notNull().references(() => users.id),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+    comment: text("comment"),
+    termsHash: text("terms_hash").notNull(),
+    files: jsonb("files").$type<{ id: string; name: string }[]>().notNull(),
+    /// замечания проверки на момент отправки — их и видел согласующий
+    findings: jsonb("findings").$type<{ key: string; level: "bad" | "warn"; title: string; detail: string }[]>().notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("contract_approvals_contract_idx").on(t.contractId, t.submittedAt),
+    uniqueIndex("contract_approvals_pending_uq").on(t.contractId).where(sql`status = 'PENDING'`),
+  ],
+);
+
+/// Решение каждого согласующего; маршрут — APPROVAL_ROUTE в lib/contract-approval.ts
+export const contractApprovalSteps = pgTable(
+  "contract_approval_steps",
+  {
+    approvalId: uuid("approval_id").notNull().references(() => contractApprovals.id, { onDelete: "cascade" }),
+    step: integer("step").notNull(),
+    title: text("title").notNull(),
+    /// APPROVED | RETURNED
+    decision: text("decision").notNull(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    comment: text("comment"),
+    /// почему принято каждое серьёзное замечание: ключ замечания → текст
+    answers: jsonb("answers").$type<Record<string, string>>().notNull().default({}),
+    decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.approvalId, t.step] })],
 );
 
 export const products = pgTable(
@@ -202,6 +313,8 @@ export const purchaseOrders = pgTable(
     supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
     legalEntityId: uuid("legal_entity_id").references(() => legalEntities.id),
     directionId: uuid("direction_id").references(() => directions.id),
+    /// основной договор, по которому заказ (не допсоглашение)
+    contractId: uuid("contract_id").references(() => supplierContracts.id, { onDelete: "set null" }),
     invoiceNumber: text("invoice_number"),
     invoiceDate: date("invoice_date"),
     plannedDeliveryDate: date("planned_delivery_date"),
@@ -222,6 +335,7 @@ export const purchaseOrders = pgTable(
     index("po_buyer_idx").on(t.buyerId),
     index("po_status_idx").on(t.status),
     index("po_date_idx").on(t.orderDate),
+    index("po_contract_idx").on(t.contractId),
   ],
 );
 
@@ -321,6 +435,8 @@ export const payments = pgTable(
     supplierId: uuid("supplier_id").notNull().references(() => suppliers.id),
     /// null = аванс поставщику без привязки к счёту
     orderId: uuid("order_id").references(() => purchaseOrders.id),
+    /// аванс по договору (только без заказа: у оплаты заказа договор берётся из заказа)
+    contractId: uuid("contract_id").references(() => supplierContracts.id, { onDelete: "set null" }),
     legalEntityId: uuid("legal_entity_id").references(() => legalEntities.id),
     type: paymentType("type").notNull().default("PARTIAL"),
     method: paymentMethod("method").notNull().default("BANK"),
@@ -333,7 +449,7 @@ export const payments = pgTable(
     createdAt: created(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
   },
-  (t) => [index("pay_supplier_idx").on(t.supplierId), index("pay_order_idx").on(t.orderId)],
+  (t) => [index("pay_supplier_idx").on(t.supplierId), index("pay_order_idx").on(t.orderId), index("pay_contract_idx").on(t.contractId)],
 );
 
 // ---------- задачи ----------

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
 import { PAY_LOG } from "@/lib/audit";
+import { contractLogScope } from "@/lib/services/contracts";
 import { orderScope, ORDER_STATS, OVERDUE_SQL } from "@/lib/services/orders";
 import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtQty, orderNo, today } from "@/lib/format";
 import { Badge, Card, Empty, LinkButton, Progress, Stat } from "@/components/ui";
@@ -54,7 +55,7 @@ export default async function Home() {
         (SELECT COUNT(*) FROM tasks t WHERE t.status = 'DONE' AND t.completed_at >= ${monthStart}::date AND ${all ? sql`TRUE` : sql`t.assignee_id = ${u.id}`})::int AS tasks_done,
         (SELECT COUNT(*) FROM tasks t WHERE t.deleted_at IS NULL AND ${sql.raw(`t.status IN (${sqlList(TASK_ACTIVE)})`)} AND t.due_date < now() AND ${all ? sql`TRUE` : sql`t.assignee_id = ${u.id}`})::int AS tasks_overdue`),
     db.execute(sql`SELECT l.id, l.created_at, l.summary, l.entity_type, l.entity_id, l.changes, us.name AS who FROM activity_logs l LEFT JOIN users us ON us.id = l.user_id
-      WHERE l.action <> 'login' AND ${can(u, PERMS.whPay) ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`} AND ${all ? sql`TRUE` : sql`l.user_id = ${u.id}`} ORDER BY l.created_at DESC LIMIT 10`),
+      WHERE l.action <> 'login' AND ${can(u, PERMS.whPay) ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`} AND ${contractLogScope(u)} AND ${all ? sql`TRUE` : sql`l.user_id = ${u.id}`} ORDER BY l.created_at DESC LIMIT 10`),
     // задачи, которые я поставил другим: статус и сколько ждут; сданные на согласование — первыми
     db.execute(sql`SELECT * FROM (SELECT ${sql.raw(TASK_SELECT)} FROM ${sql.raw(TASK_FROM)}
       WHERE t.deleted_at IS NULL AND t.creator_id = ${u.id} AND t.assignee_id <> ${u.id} AND t.status IN ('NEW','IN_PROGRESS','WAITING','REVIEW')) x

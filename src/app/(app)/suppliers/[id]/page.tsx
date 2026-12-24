@@ -13,10 +13,10 @@ import { fmtDate, fmtMoney, fmtPct, fmtPrice, fmtQty, ORDER_STATUS_LABEL, ORDER_
 import { Alert, Badge, Card, cn, DL, Empty, LinkButton, PageHeader, Stat, Table, Tabs, Td, Th } from "@/components/ui";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
 import { CommentsBlock, DocumentsBlock, HistoryBlock } from "@/components/blocks";
-import { deleteContractAction, deleteSupplierAction, saveContractAction, setSupplierBuyersAction, updateSupplierAction } from "../actions";
-import { deleteDocumentAction } from "@/app/actions/documents";
-import { CONTRACT_TONE, contractState, contractTitle, type ContractState } from "@/lib/services/contracts";
-import { ContractFields, SupplierFields } from "../form";
+import { deleteSupplierAction, setSupplierBuyersAction, updateSupplierAction } from "../actions";
+import { CONTRACT_TONE, termLabel, termState } from "@/lib/contracts";
+import { canSeeContracts, contractChoices, loadContracts, type ContractView } from "@/lib/services/contracts";
+import { SupplierFields } from "../form";
 import { registerPaymentAction } from "../../orders/actions";
 import { PaymentFormFields } from "../../payments/fields";
 
@@ -37,13 +37,10 @@ export default async function SupplierPage({ params, searchParams }: { params: P
   const base = `/suppliers/${id}`;
   const canEdit = can(u, PERMS.suppliersEdit);
   const d = today();
-  const contracts = await db
-    .execute(sql`SELECT c.id, c.number, c.date::text AS date, c.valid_until::text AS valid_until, c.note
-      FROM supplier_contracts c WHERE c.supplier_id = ${id} AND c.deleted_at IS NULL
-      ORDER BY c.valid_until DESC NULLS FIRST, c.date DESC NULLS LAST, c.created_at DESC`)
-    .then((r) => r.rows as ContractRow[]);
-  const current = contracts[0] ?? null;
-  const cState = contractState(current, d);
+  // договоры видят ответственный закупщик и руководитель; сверху — бессрочный или с самым поздним сроком
+  const seeContracts = await canSeeContracts(u, id);
+  const contracts = seeContracts ? (await loadContracts(sql`r.supplier_id = ${id}`)).sort((a, b) => (b.until ?? "9999").localeCompare(a.until ?? "9999") || (b.docs[0].date ?? "").localeCompare(a.docs[0].date ?? "")) : [];
+  const current = contracts.at(0);
 
   return (
     <>
@@ -52,9 +49,11 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         title={
           <span className="flex flex-wrap items-center gap-2">
             {s.name} <Badge tone={SUPPLIER_STATUS_TONE[s.status]}>{SUPPLIER_STATUS_LABEL[s.status]}</Badge>
-            <Link href={`${base}?tab=info#contracts`} title={contractTitle(current, d)}>
-              <Badge tone={CONTRACT_TONE[cState]}>{contractBadge(current, cState)}</Badge>
-            </Link>
+            {seeContracts && (
+              <Link href={current ? `/contracts/${current.id}` : `${base}?tab=info#contracts`} title={current?.title}>
+                <Badge tone={CONTRACT_TONE[termState(current && current.until, d)]}>{contractBadge(current, d)}</Badge>
+              </Link>
+            )}
           </span>
         }
         subtitle={[s.legalName, s.inn && `ИНН ${s.inn}`, buyers.length ? `Ответственные: ${buyers.map((b) => b.name).join(", ")}` : "Ответственный не назначен"].filter(Boolean).join(" · ")}
@@ -120,7 +119,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             )}
           </Card>
           <div className="space-y-4">
-            <ContractsCard supplierId={id} contracts={contracts} canEdit={canEdit} today={d} />
+            {seeContracts && <ContractsCard supplierId={id} contracts={contracts} canEdit={canEdit} today={d} />}
             <BuyersCard id={id} buyers={buyers} canManage={can(u, PERMS.ordersViewAll)} />
             {can(u, PERMS.deleteRecords) && (
               <Card title="Опасная зона">
@@ -145,78 +144,27 @@ export default async function SupplierPage({ params, searchParams }: { params: P
 }
 
 type U = Awaited<ReturnType<typeof requireUser>>;
-type ContractRow = { id: string; number: string | null; date: string | null; valid_until: string | null; note: string | null };
 
-function contractBadge(c: ContractRow | null, st: ContractState) {
-  if (st === "none") return "нет договора";
-  if (st === "expired") return "договор истёк";
-  if (st === "expiring") return `договор истекает ${fmtDate(c!.valid_until)}`;
-  return c!.valid_until ? `договор до ${fmtDate(c!.valid_until)}` : "договор бессрочный";
-}
+/** Метка у названия поставщика */
+const contractBadge = (c: ContractView | undefined, d: string) => (c ? `договор ${termLabel(c.until, d)}` : "нет договора");
 
-/** Договоры: актуальный сверху, история ниже; у каждого — файлы, изменение, удаление */
-async function ContractsCard({ supplierId, contracts, canEdit, today: d }: { supplierId: string; contracts: ContractRow[]; canEdit: boolean; today: string }) {
-  const files = contracts.length
-    ? await db
-        .select()
-        .from(schema.documents)
-        .where(and(eq(schema.documents.entityType, "contract"), inArray(schema.documents.entityId, contracts.map((c) => c.id)), isNull(schema.documents.deletedAt)))
-        .orderBy(asc(schema.documents.createdAt))
-    : [];
-  const fields = (c?: ContractRow) => <ContractFields compact c={c ? { number: c.number, date: c.date, validUntil: c.valid_until, note: c.note } : undefined} />;
+/** Договоры поставщика: условия, график и файлы — на странице договора */
+function ContractsCard({ supplierId, contracts, canEdit, today: d }: { supplierId: string; contracts: ContractView[]; canEdit: boolean; today: string }) {
   return (
     <Card title={<span id="contracts" className="scroll-mt-20">Договоры ({contracts.length})</span>}>
-      {contracts.length === 0 && <p className="mb-3 text-sm text-slate-500">Договор не прикреплён</p>}
-      <ul className="space-y-3">
-        {contracts.map((c, i) => {
-          const st = contractState(c, d);
-          const own = files.filter((f) => f.entityId === c.id);
-          return (
-            <li key={c.id} className={cn("rounded-lg border p-3", i === 0 ? "border-slate-200" : "border-dashed border-slate-200 bg-slate-50/60")}>
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-medium text-slate-800">{contractTitle(c, d)}</span>
-                {i === 0 ? <Badge tone={CONTRACT_TONE[st]}>{{ none: "", ok: "действует", expiring: "истекает", expired: "истёк" }[st]}</Badge> : <Badge>прежний</Badge>}
-              </div>
-              {c.note && <div className="mt-1 text-xs text-slate-600">{c.note}</div>}
-              <ul className="mt-2 space-y-1">
-                {own.length === 0 && <li className="text-xs text-slate-400">Файлов нет</li>}
-                {own.map((f) => (
-                  <li key={f.id} className="flex items-center justify-between gap-2 text-sm">
-                    <a href={`/api/documents/${f.id}`} target="_blank" className="truncate text-brand-700 hover:underline">📄 {f.fileName}</a>
-                    {canEdit && <ConfirmButton action={deleteDocumentAction} question="Удалить файл?" hidden={{ id: f.id }}>✕</ConfirmButton>}
-                  </li>
-                ))}
-              </ul>
-              {canEdit && (
-                <details className="mt-2">
-                  <summary className="cursor-pointer text-xs font-medium text-brand-700">Изменить или добавить файлы</summary>
-                  <ActionForm action={saveContractAction} className="mt-2">
-                    <input type="hidden" name="supplierId" value={supplierId} />
-                    <input type="hidden" name="contractId" value={c.id} />
-                    {fields(c)}
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <SubmitButton size="sm">Сохранить</SubmitButton>
-                      <ConfirmButton action={deleteContractAction} question="Удалить договор вместе с файлами?" hidden={{ id: c.id }}>Удалить договор</ConfirmButton>
-                    </div>
-                  </ActionForm>
-                </details>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {canEdit && (
-        <details className="mt-3" open={contracts.length === 0}>
-          <summary className="cursor-pointer text-sm font-medium text-brand-700">+ {contracts.length ? "Новый договор или допсоглашение" : "Прикрепить договор"}</summary>
-          <ActionForm action={saveContractAction} resetOnOk className="mt-2">
-            <input type="hidden" name="supplierId" value={supplierId} />
-            {fields()}
-            <div className="mt-3">
-              <SubmitButton size="sm">Сохранить договор</SubmitButton>
+      {contracts.length === 0 && <p className="text-sm text-slate-500">Договор не внесён</p>}
+      <ul className="space-y-2">
+        {contracts.map((c) => (
+          <li key={c.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href={`/contracts/${c.id}`} className="font-medium text-brand-700 hover:underline">{c.title}</Link>
+              <Badge tone={CONTRACT_TONE[termState(c.until, d)]}>{termLabel(c.until, d)}</Badge>
             </div>
-          </ActionForm>
-        </details>
-      )}
+            <div className="mt-1 text-xs text-slate-500">{[c.legal, c.docs.length > 1 && `доп. соглашений: ${c.docs.length - 1}`, c.files ? `файлов: ${c.files}` : "файл не прикреплён"].filter(Boolean).join(" · ")}</div>
+          </li>
+        ))}
+      </ul>
+      {canEdit && <div className="mt-3"><LinkButton href={`/contracts/new?supplier=${supplierId}`} size="sm">+ Внести договор</LinkButton></div>}
     </Card>
   );
 }
@@ -365,7 +313,7 @@ async function PaymentsTab({ id, u, canSeeAdv }: { id: string; u: U; canSeeAdv: 
   const rows = res.rows as { id: string; date: string | null; amount: string; type: string; method: string; doc_number: string | null; comment: string | null; order_id: string | null; number: number | null }[];
   const orders = await listOrders(u, { where: [sql`o.supplier_id = ${id}`, sql`o.status <> 'CANCELLED'`], limit: 300 });
   const debtRows = orders.filter((o) => Math.abs(Number(o.amount) - Number(o.paid)) > 0.009 || Math.abs(Number(o.delivered_amount) - Number(o.paid)) > 0.009);
-  const opts = can(u, PERMS.ordersEdit) && canSeeAdv ? await selectOptions() : null;
+  const [opts, contracts] = can(u, PERMS.ordersEdit) && canSeeAdv ? await Promise.all([selectOptions(), contractChoices(u, id)]) : [null, []];
   return (
     <div className="space-y-4">
       <Card title="Задолженность по заказам" pad={false}>
@@ -412,7 +360,7 @@ async function PaymentsTab({ id, u, canSeeAdv }: { id: string; u: U; canSeeAdv: 
           <Alert tone="blue">Аванс учитывается в сальдо поставщика, но не в долге по конкретному заказу. Если платёж относится к счёту — вносите его на странице заказа.</Alert>
           <ActionForm action={registerPaymentAction} resetOnOk className="mt-3">
             <input type="hidden" name="supplierId" value={id} />
-            <PaymentFormFields legal={opt(opts.legal)} defaultType="ADVANCE" />
+            <PaymentFormFields legal={opt(opts.legal)} defaultType="ADVANCE" contracts={contracts} />
           </ActionForm>
         </Card>
       )}

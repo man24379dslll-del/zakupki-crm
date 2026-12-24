@@ -10,6 +10,8 @@ export const PERMS = {
   ordersTransfer: "orders.transferLegal", // переносить заказы между нашими юрлицами и подтверждать запросы закупщиков
   deliveriesEdit: "deliveries.edit", // исправлять уже принятые поставки
   suppliersEdit: "suppliers.edit",
+  contractsViewAll: "contracts.viewAll", // договоры всех поставщиков; без него — только своих (supplier_buyers)
+  contractsApprove: "contracts.approve", // согласовывать договоры и менять правила проверки; видит договоры всех поставщиков
   productsEdit: "products.edit",
   productsMerge: "products.merge",
   tasksAssign: "tasks.assign", // ставить задачи другим
@@ -38,7 +40,9 @@ export const PERM_LABELS: Record<Perm, string> = {
   "orders.overDeliveryApprove": "Подтверждать поставку сверх заказа",
   "orders.transferLegal": "Подтверждать перенос заказов между юрлицами",
   "deliveries.edit": "Исправлять принятые поставки",
-  "suppliers.edit": "Изменять поставщиков",
+  "suppliers.edit": "Изменять поставщиков и договоры",
+  "contracts.viewAll": "Видеть договоры всех поставщиков",
+  "contracts.approve": "Согласовывать договоры (видит договоры всех поставщиков)",
   "products.edit": "Изменять товары",
   "products.merge": "Объединять дубли товаров",
   "tasks.assign": "Ставить задачи сотрудникам",
@@ -78,7 +82,7 @@ export const ROLE_DEFAULTS: Record<Role, { name: string; perms: Perm[] }> = {
 };
 
 /** Права, которые руководитель может выдать закупщику/наблюдателю дополнительно */
-export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
+export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.contractsViewAll, PERMS.contractsApprove, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
 
 export interface SessionUser {
   id: string;
@@ -91,6 +95,9 @@ export interface SessionUser {
 export function can(u: SessionUser | null | undefined, p: Perm): boolean {
   return !!u && u.perms.has(p);
 }
+
+/** Договоры всех поставщиков: согласующий тоже должен их видеть */
+export const seesAllContracts = (u: SessionUser) => can(u, PERMS.contractsViewAll) || can(u, PERMS.contractsApprove);
 
 /** Итоговые права сотрудника: права роли без снятых + выданные дополнительно */
 export function effectivePerms(rolePerms: string[], extra: string[] = [], revoked: string[] = []): Set<string> {
@@ -107,7 +114,7 @@ export function permDelta(rolePerms: string[], checked: string[]) {
 /** Группы прав для экрана «Пользователи» */
 export const PERM_GROUPS: { title: string; perms: Perm[] }[] = [
   { title: "Заказы, поставки, оплаты", perms: [PERMS.ordersEdit, PERMS.ordersViewAll, PERMS.ordersCancel, PERMS.overDeliveryApprove, PERMS.deliveriesEdit, PERMS.ordersTransfer] },
-  { title: "Справочники", perms: [PERMS.suppliersEdit, PERMS.productsEdit, PERMS.productsMerge] },
+  { title: "Справочники", perms: [PERMS.suppliersEdit, PERMS.contractsViewAll, PERMS.contractsApprove, PERMS.productsEdit, PERMS.productsMerge] },
   { title: "Задачи и аналитика", perms: [PERMS.tasksAssign, PERMS.tasksViewAll, PERMS.statsViewAll] },
   { title: "Модуль «Остатки» (тест)", perms: [PERMS.stockView, PERMS.stockEdit] },
   { title: "Модуль «Склады» (тест)", perms: [PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan] },

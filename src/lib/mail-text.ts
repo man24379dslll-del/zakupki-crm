@@ -6,7 +6,7 @@ import { plural } from "./money-words";
 import { orderNo } from "./format";
 
 /** Требует действия — письмо сразу */
-export const MAIL_NOW = ["task_new", "task_status", "task_mention", "task_watch", "order_assigned", "order_transfer", "over_delivery_request", "stock_count", "contract_expiring"];
+export const MAIL_NOW = ["task_new", "task_status", "task_mention", "task_watch", "order_assigned", "order_transfer", "over_delivery_request", "stock_count", "contract_expiring", "contract_due", "contract_approval"];
 /** Комментарии — одним письмом, если за MAIL_WAIT_MIN минут не прочитаны в программе */
 export const MAIL_LATER = ["task_comment"];
 export const MAIL_WAIT_MIN = 15;

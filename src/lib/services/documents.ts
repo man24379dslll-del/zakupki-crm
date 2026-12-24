@@ -2,6 +2,8 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { AccessError } from "@/lib/auth";
+import { assertNotPending } from "./contract-approval";
+import { assertContractAccess } from "./contracts";
 import { can, PERMS, type SessionUser } from "@/lib/permissions";
 import { assertOrderAccess } from "./orders";
 import { canSeeTask } from "./tasks";
@@ -29,10 +31,9 @@ export async function assertEntityAccess(u: SessionUser, entityType: string, ent
       if (write && !can(u, PERMS.ordersEdit) && !can(u, PERMS.suppliersEdit)) throw new AccessError();
       return;
     case "contract": {
-      // файлы договора — как документы поставщика; менять может тот, кто правит поставщиков
-      const [c] = await db.select().from(schema.supplierContracts).where(eq(schema.supplierContracts.id, entityId));
-      if (!c) throw new AccessError("Не найдено");
-      if (write && !can(u, PERMS.suppliersEdit)) throw new AccessError();
+      // файлы видны тем же, кому виден договор; менять может тот, кто правит поставщиков
+      await assertContractAccess(u, entityId, write);
+      if (write) await assertNotPending(entityId);
       return;
     }
     case "task": {
@@ -48,8 +49,8 @@ export async function assertEntityAccess(u: SessionUser, entityType: string, ent
 
 export async function entityPath(type: string, id: string) {
   if (type === "contract") {
-    const [c] = await db.select({ s: schema.supplierContracts.supplierId }).from(schema.supplierContracts).where(eq(schema.supplierContracts.id, id));
-    return c ? `/suppliers/${c.s}` : "/suppliers";
+    const [c] = await db.select({ p: schema.supplierContracts.parentId }).from(schema.supplierContracts).where(eq(schema.supplierContracts.id, id));
+    return `/contracts/${c?.p ?? id}`;
   }
   return { order: `/orders/${id}`, supplier: `/suppliers/${id}`, task: `/tasks/${id}` }[type] ?? "/";
 }

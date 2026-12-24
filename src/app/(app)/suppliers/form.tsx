@@ -1,30 +1,28 @@
-import { Field, Input, Select, Textarea, cn } from "@/components/ui";
+import { Field, Input, Select, Textarea } from "@/components/ui";
+import { SUPPLIER_STATUS_LABEL } from "@/lib/format";
 
-type C = { number?: string | null; date?: string | null; validUntil?: string | null; note?: string | null };
-
-/** Поля договора с поставщиком (в форме нового поставщика и в блоке «Договоры») */
-export function ContractFields({ c = {}, compact }: { c?: C; compact?: boolean }) {
+/** Договор в форме нового поставщика: только реквизиты и файлы, условия — потом на странице договора */
+export function ContractFields() {
   return (
-    <div className={cn("grid grid-cols-1 gap-3 sm:grid-cols-2", !compact && "lg:grid-cols-4")}>
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Field label="№ договора">
-        <Input name="contractNumber" defaultValue={c.number ?? ""} placeholder="например, 15/2025" />
+        <Input name="contractNumber" placeholder="например, 15/2025" />
       </Field>
       <Field label="Дата договора">
-        <Input name="contractDate" type="date" defaultValue={c.date ?? ""} />
+        <Input name="contractDate" type="date" />
       </Field>
       <Field label="Действует до" hint="Пусто — бессрочный. За 30 дней до окончания придёт напоминание">
-        <Input name="contractUntil" type="date" defaultValue={c.validUntil ?? ""} />
+        <Input name="contractUntil" type="date" />
       </Field>
-      <Field label={c.number || c.date ? "Добавить файлы" : "Файлы: скан, PDF, допсоглашения"}>
+      <Field label="Файлы: Word и подписанный скан">
         <input type="file" name="contractFile" multiple className="text-sm file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm" />
       </Field>
-      <Field label="Примечание" className={cn("sm:col-span-2", !compact && "lg:col-span-4")}>
-        <Input name="contractNote" defaultValue={c.note ?? ""} placeholder="условия оплаты, отсрочка, особенности" />
+      <Field label="Примечание" className="sm:col-span-2 lg:col-span-4" hint="Товар, график и оплату можно внести потом: «Договоры» → договор → «Изменить»">
+        <Input name="contractNote" placeholder="особенности договора" />
       </Field>
     </div>
   );
 }
-import { SUPPLIER_STATUS_LABEL } from "@/lib/format";
 
 type S = Partial<Record<"name" | "legalName" | "inn" | "contactPerson" | "phone" | "email" | "address" | "bankDetails" | "activity" | "comment" | "status" | "startedAt", string | null>>;
 

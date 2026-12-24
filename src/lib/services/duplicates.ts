@@ -17,7 +17,7 @@ interface Row extends DupOrder {
 /** Действующие заказы (без удалённых и отменённых) со всем, что нужно для сравнения. Видимость здесь не ограничена: чужой дубль тоже дубль */
 async function loadOrders(where: SQL): Promise<Row[]> {
   const rows = (await db.execute(sql`
-    SELECT o.id, o.number, o.supplier_id, o.order_date::text AS order_date, o.invoice_number, o.invoice_date::text AS invoice_date, o.buyer_id, u.name AS buyer_name,
+    SELECT o.id, o.number, o.supplier_id, o.order_date::text AS order_date, o.invoice_number, o.invoice_date::text AS invoice_date, o.buyer_id, o.contract_id, u.name AS buyer_name,
       COALESCE(i.amount, 0)::float AS amount, COALESCE(i.items, '[]'::json) AS items
     FROM purchase_orders o
     LEFT JOIN users u ON u.id = o.buyer_id
@@ -25,7 +25,7 @@ async function loadOrders(where: SQL): Promise<Row[]> {
       SELECT SUM(poi.qty * COALESCE(poi.price, 0)) AS amount, json_agg(json_build_object('productId', poi.product_id, 'qty', poi.qty::float)) AS items
       FROM purchase_order_items poi WHERE poi.order_id = o.id) i ON TRUE
     WHERE o.deleted_at IS NULL AND o.status <> 'CANCELLED' AND ${where}
-    ORDER BY o.number`)).rows as { id: string; number: number; supplier_id: string; order_date: string; invoice_number: string | null; invoice_date: string | null; buyer_id: string | null; buyer_name: string | null; amount: number; items: Row["items"] }[];
+    ORDER BY o.number`)).rows as { id: string; number: number; supplier_id: string; order_date: string; invoice_number: string | null; invoice_date: string | null; buyer_id: string | null; contract_id: string | null; buyer_name: string | null; amount: number; items: Row["items"] }[];
   // новый заказ, созданный переносом части, → заказ, из которого он выделен
   const parent = new Map(
     ((await db.execute(sql`SELECT order_id, new_order_id FROM order_transfers WHERE new_order_id IS NOT NULL`)).rows as { order_id: string; new_order_id: string }[]).map((t) => [t.new_order_id, t.order_id]),
@@ -37,7 +37,7 @@ async function loadOrders(where: SQL): Promise<Row[]> {
   };
   return rows.map((r) => ({
     id: r.id, number: r.number, supplierId: r.supplier_id, orderDate: r.order_date, invoiceNumber: r.invoice_number, invoiceDate: r.invoice_date,
-    buyerId: r.buyer_id, buyerName: r.buyer_name, amount: r.amount, items: r.items, group: root(r.id),
+    buyerId: r.buyer_id, buyerName: r.buyer_name, amount: r.amount, items: r.items, group: root(r.id), contractId: r.contract_id,
   }));
 }
 

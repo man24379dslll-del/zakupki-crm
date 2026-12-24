@@ -3,7 +3,7 @@ import { CalendarDays } from "lucide-react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { can, isWarehouseRole, PERMS, type SessionUser } from "@/lib/permissions";
+import { can, isWarehouseRole, PERMS, seesAllContracts, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
 import { InModule, ModuleSwitcher, NavLinks, OnPage, type ModuleKey, type NavItem } from "./nav";
@@ -47,6 +47,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/payments", label: "Оплаты", icon: "wallet" },
     { href: "/tasks", label: "Задачи", icon: "check", badge: c.tasks },
   ];
+  // договоры: закупщик видит своих поставщиков, остальным — по праву
+  if (seesAllContracts(u) || can(u, PERMS.suppliersEdit)) items.splice(4, 0, { href: "/contracts", label: "Договоры", icon: "contract" });
   if (can(u, PERMS.statsViewAll)) items.push({ href: "/analytics", label: "Аналитика", icon: "chart" });
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { can, PERMS, type SessionUser } from "@/lib/permissions";
 import { orderNo } from "@/lib/format";
 import { buildAct, type ActDelivery, type ActPayment, type ActResult } from "@/lib/recon";
+import { CURRENT_CONTRACT } from "./contracts";
 import { orderScope } from "./orders";
 
 export interface ActData extends ActResult {
@@ -34,8 +35,7 @@ export async function loadAct(u: SessionUser, supplierId: string, legalId: strin
   const [s] = (await db.execute(sql`SELECT id, name, legal_name, inn FROM suppliers WHERE id = ${supplierId} AND deleted_at IS NULL`)).rows as { id: string; name: string; legal_name: string | null; inn: string | null }[];
   if (!s) return null;
   const [legal] = legalId ? ((await db.execute(sql`SELECT id, name, inn FROM legal_entities WHERE id = ${legalId}`)).rows as { id: string; name: string; inn: string | null }[]) : [];
-  const [contract] = (await db.execute(sql`SELECT number, date FROM supplier_contracts WHERE supplier_id = ${supplierId} AND deleted_at IS NULL
-    ORDER BY valid_until DESC NULLS FIRST, date DESC NULLS LAST, created_at DESC LIMIT 1`)).rows as { number: string | null; date: unknown }[];
+  const [contract] = (await db.execute(CURRENT_CONTRACT(sql`${supplierId}`, legal?.id))).rows as { number: string | null; date: unknown }[];
   const adv = can(u, PERMS.ordersViewAll) ? sql`TRUE` : sql`EXISTS (SELECT 1 FROM supplier_buyers sb WHERE sb.supplier_id = p.supplier_id AND sb.user_id = ${u.id})`;
   const legalD = legal ? sql`o.legal_entity_id = ${legal.id}` : sql`TRUE`;
   const legalP = legal ? sql`COALESCE(p.legal_entity_id, o.legal_entity_id) = ${legal.id}` : sql`TRUE`;

@@ -10,7 +10,9 @@ import { fdate, fnum, fstr, safe, UserError } from "@/lib/forms";
 import { ensureProduct, findProductExact, linkProductSupplier, similarProducts } from "@/lib/services/refs";
 import { isSimilar, normKey } from "@/lib/normalize";
 import { assertOrderAccess, checkOverDelivery, ITEM_STATS, itemProgress, recalcOrderStatus } from "@/lib/services/orders";
+import { contractForOrder, unsignedWarning } from "@/lib/services/contracts";
 import { similarAfterEdit, similarToNew } from "@/lib/services/duplicates";
+import { docTitle } from "@/lib/contracts";
 import { deliveryHeadline, paymentHeadline } from "@/lib/history";
 import { ORDER_PAY_LABEL, ORDER_STATUS_LABEL, orderNo, today } from "@/lib/format";
 import type { ActionResult } from "@/components/client";
@@ -82,9 +84,12 @@ export async function createOrderAction(_: ActionResult, fd: FormData): Promise<
     // назначить другого закупщика может только тот, кто видит все заказы
     const buyerId = can(u, PERMS.ordersViewAll) ? fstr(fd.get("buyerId")) ?? u.id : u.id;
 
+    const contractId = fstr(fd.get("contractId"));
+    const contract = contractId ? await contractForOrder(u, contractId, { supplierId, legalEntityId: fstr(fd.get("legalEntityId")) }) : null;
+
     // защита от дублей: такой же заказ у поставщика уже есть или новое название товара похоже на существующее → спросить.
     // Подтверждение привязано к показанным заказам: поправили форму и похожий заказ другой — спросим снова
-    const dup = supplierId.startsWith("new:") ? null : await similarToNew(u, { supplierId, orderDate, invoiceNumber: fstr(fd.get("invoiceNumber")), invoiceDate: fdate(fd.get("invoiceDate")), items });
+    const dup = supplierId.startsWith("new:") ? null : await similarToNew(u, { supplierId, orderDate, invoiceNumber: fstr(fd.get("invoiceNumber")), invoiceDate: fdate(fd.get("invoiceDate")), items, contractId });
     if (!fd.get("confirm") || (dup && fd.get("confirm") !== dup.key)) {
       const hints: string[] = [];
       for (const it of items) {
@@ -93,6 +98,7 @@ export async function createOrderAction(_: ActionResult, fd: FormData): Promise<
         if (sim.length) hints.push(`«${it.name}» — похоже на: ${sim.map((s) => `«${s.name}»`).join(", ")}`);
       }
       const ask = [
+        contract?.isDraft && unsignedWarning(contract),
         dup && `${dup.text}\nЕсли это он же, второй раз создавать не нужно. Всё равно создать ещё один?`,
         hints.length && `Возможно, такие товары уже есть в справочнике. ${hints.join("; ")}. Выберите существующий из списка или подтвердите создание нового товара.`,
       ].filter(Boolean);
@@ -116,6 +122,7 @@ export async function createOrderAction(_: ActionResult, fd: FormData): Promise<
           supplierId: supplierId!,
           legalEntityId: fstr(fd.get("legalEntityId")),
           directionId: fstr(fd.get("directionId")),
+          contractId,
           invoiceNumber: fstr(fd.get("invoiceNumber")),
           invoiceDate: fdate(fd.get("invoiceDate")),
           plannedDeliveryDate: fdate(fd.get("plannedDeliveryDate")),
@@ -134,6 +141,7 @@ export async function createOrderAction(_: ActionResult, fd: FormData): Promise<
       }
       const sum = items.reduce((s, x) => s + x.qty * (x.price ?? 0), 0);
       await logActivity(tx, { userId: u.id, action: "create", entityType: "order", entityId: o.id, summary: `Создан заказ ${orderNo(o.number)} на ${sum.toLocaleString("ru-RU")} ₽ (${items.length} поз.)`, ip: await clientIp() });
+      if (contract?.isDraft) await logActivity(tx, { userId: u.id, action: "update", entityType: "contract", entityId: contract.id, summary: `Создан заказ ${orderNo(o.number)}, хотя договор ещё не подписан` });
       if (buyerId && buyerId !== u.id) await notify(tx, { userId: buyerId, type: "order_assigned", title: `Вам назначен заказ ${orderNo(o.number)}`, link: `/orders/${o.id}` });
       if (taskId) {
         const { purchaseTask, linkOrderToTask } = await import("@/lib/services/purchase-tasks");
@@ -156,10 +164,15 @@ export async function updateOrderHeaderAction(_: ActionResult, fd: FormData): Pr
     const [amt] = await db.select({ a: sql<string>`COALESCE(SUM(${schema.purchaseOrderItems.qty} * COALESCE(${schema.purchaseOrderItems.price}, 0)), 0)` }).from(schema.purchaseOrderItems).where(eq(schema.purchaseOrderItems.orderId, id));
     const legal = fstr(fd.get("legalEntityId"));
     if (o.legalEntityId && legal && legal !== o.legalEntityId) throw new UserError("Юрлицо меняется через «Перенести на другое юрлицо» — так оплаты и поставки не потеряются");
+    const supplierId = fstr(fd.get("supplierId")) ?? o.supplierId;
+    // поле есть, только если у поставщика есть доступные договоры; другой поставщик — договор больше не подходит
+    const contractId = supplierId !== o.supplierId ? null : fd.has("contractId") ? fstr(fd.get("contractId")) : o.contractId;
+    if (contractId && contractId !== o.contractId) await contractForOrder(u, contractId, { supplierId, legalEntityId: o.legalEntityId ?? legal });
     const next = {
       ...readPay(fd, Number(amt.a)),
       orderDate: fdate(fd.get("orderDate")) ?? o.orderDate,
-      supplierId: fstr(fd.get("supplierId")) ?? o.supplierId,
+      supplierId,
+      contractId,
       buyerId: can(u, PERMS.ordersViewAll) ? fstr(fd.get("buyerId")) : o.buyerId,
       legalEntityId: o.legalEntityId ?? legal,
       directionId: fstr(fd.get("directionId")),
@@ -171,6 +184,7 @@ export async function updateOrderHeaderAction(_: ActionResult, fd: FormData): Pr
     const changes = diff(o as unknown as Record<string, unknown>, next, {
       orderDate: "Дата заказа",
       supplierId: "Поставщик",
+      contractId: "Договор",
       buyerId: "Закупщик",
       legalEntityId: "Юрлицо",
       directionId: "Направление",
@@ -182,6 +196,12 @@ export async function updateOrderHeaderAction(_: ActionResult, fd: FormData): Pr
       comment: "Комментарий",
     });
     payLabels(changes);
+    if (changes["Договор"]) {
+      const t = schema.supplierContracts;
+      const names = await db.select({ id: t.id, number: t.number, date: t.date, parentId: t.parentId }).from(t).where(inArray(t.id, [o.contractId, contractId].filter((x): x is string => !!x)));
+      const name = (id: string | null) => { const c = names.find((n) => n.id === id); return c ? docTitle(c) : null; };
+      changes["Договор"] = [name(o.contractId), name(contractId)];
+    }
     if (!Object.keys(changes).length) return { ok: "Изменений нет" };
     // номер счёта часто вписывают позже — тогда и видно, что такой заказ уже есть
     const dup = await similarAfterEdit(u, id, next);
@@ -479,8 +499,11 @@ export async function registerPaymentAction(_: ActionResult, fd: FormData): Prom
     let supplierId = fstr(fd.get("supplierId"));
     let legalEntityId = fstr(fd.get("legalEntityId"));
     let label = "";
+    // договор, по которому платим, ещё не подписан
+    let draft: typeof schema.supplierContracts.$inferSelect | undefined;
     if (orderId) {
       const o = await assertOrderAccess(u, orderId, true);
+      if (o.contractId) [draft] = await db.select().from(schema.supplierContracts).where(and(eq(schema.supplierContracts.id, o.contractId), eq(schema.supplierContracts.isDraft, true), isNull(schema.supplierContracts.deletedAt)));
       supplierId = o.supplierId;
       legalEntityId = legalEntityId ?? o.legalEntityId;
       label = ` по заказу ${orderNo(o.number)}`;
@@ -490,18 +513,29 @@ export async function registerPaymentAction(_: ActionResult, fd: FormData): Prom
       if (!link) throw new UserError("Аванс без заказа можно внести только по своему поставщику");
     }
     if (!supplierId) throw new UserError("Выберите поставщика или заказ");
+    const contractId = orderId ? null : fstr(fd.get("contractId"));
+    if (contractId) {
+      const c = await contractForOrder(u, contractId, { supplierId, legalEntityId });
+      legalEntityId = legalEntityId ?? c.legalEntityId;
+      label = ` — ${docTitle(c)}`;
+      if (c.isDraft) draft = c;
+    }
     const amount = fnum(fd.get("amount"));
     if (amount === null || Number.isNaN(amount) || amount === 0) throw new UserError("Укажите сумму платежа");
     const date = fdate(fd.get("date"));
     if (!date) throw new UserError("Укажите дату платежа");
     const type = (fstr(fd.get("type")) ?? "PARTIAL") as "ADVANCE" | "PARTIAL" | "FULL";
     const method = (fstr(fd.get("method")) ?? "BANK") as "BANK" | "CASH";
+    if (draft && fd.get("confirm") !== "unsigned") return { needConfirm: unsignedWarning(draft), confirmValue: "unsigned" };
     await db.transaction(async (tx) => {
-      const [p] = await tx.insert(schema.payments).values({ supplierId: supplierId!, orderId, legalEntityId, type, method, date, amount: String(amount), docNumber: fstr(fd.get("docNumber")), comment: fstr(fd.get("comment")), createdById: u.id }).returning();
+      if (draft) await logActivity(tx, { userId: u.id, action: "update", entityType: "contract", entityId: draft.id, summary: `Внесена оплата ${amount.toLocaleString("ru-RU")} ₽${orderId ? label : ""}, хотя договор ещё не подписан` });
+      const [p] = await tx.insert(schema.payments).values({ supplierId: supplierId!, orderId, contractId, legalEntityId, type, method, date, amount: String(amount), docNumber: fstr(fd.get("docNumber")), comment: fstr(fd.get("comment")), createdById: u.id }).returning();
       await logActivity(tx, { userId: u.id, action: "create", entityType: "payment", entityId: p.id, summary: `Оплата ${amount.toLocaleString("ru-RU")} ₽ от ${date}${label}`, ip: await clientIp() });
+      if (contractId) await logActivity(tx, { userId: u.id, action: "payment", entityType: "contract", entityId: contractId, summary: `Аванс по договору: ${paymentHeadline({ date, amount, method })}` });
       if (orderId) await logActivity(tx, { userId: u.id, action: "payment", entityType: "order", entityId: orderId, summary: paymentHeadline({ date, amount, method }) });
     });
     if (orderId) revalidatePath(`/orders/${orderId}`);
+    if (contractId) revalidatePath(`/contracts/${contractId}`);
     revalidatePath("/payments");
     return { ok: "Оплата зарегистрирована" };
   });

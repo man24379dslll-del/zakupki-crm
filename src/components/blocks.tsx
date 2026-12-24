@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { fmtDateTime } from "@/lib/format";
 import { ActionForm, ConfirmButton, SubmitButton } from "./client";
@@ -108,12 +108,12 @@ export function ChangesView({ changes }: { changes: unknown }) {
   );
 }
 
-export async function HistoryBlock({ entityType, entityId, limit = 50 }: { entityType: string; entityId: string; limit?: number }) {
+export async function HistoryBlock({ entityType, entityId, limit = 50 }: { entityType: string; entityId: string | string[]; limit?: number }) {
   const rows = await db
     .select({ l: schema.activityLogs, who: schema.users.name })
     .from(schema.activityLogs)
     .leftJoin(schema.users, eq(schema.users.id, schema.activityLogs.userId))
-    .where(and(eq(schema.activityLogs.entityType, entityType), eq(schema.activityLogs.entityId, entityId)))
+    .where(and(eq(schema.activityLogs.entityType, entityType), inArray(schema.activityLogs.entityId, [entityId].flat())))
     .orderBy(desc(schema.activityLogs.createdAt))
     .limit(limit);
   const details = await loadLogDetails(rows.map((r) => r.l.id));

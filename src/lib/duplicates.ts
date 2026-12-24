@@ -11,6 +11,8 @@ export interface DupOrder {
   items: { productId: string | null; qty: number }[];
   /** заказы, разделённые переносом между юрлицами, — одна группа, дублями друг друга не считаются */
   group?: string;
+  /** партии по одному договору одинаковы по графику — это не дубли */
+  contractId?: string | null;
 }
 export type DupReason = "invoice" | "goods";
 
@@ -49,7 +51,7 @@ export function dupReasons(a: DupOrder, b: DupOrder): DupReason[] {
   const out: DupReason[] = [];
   const inv = invoiceKey(a.invoiceNumber);
   if (inv && inv === invoiceKey(b.invoiceNumber) && daysApart(a.invoiceDate ?? a.orderDate, b.invoiceDate ?? b.orderDate) <= SAME_INVOICE_DAYS) out.push("invoice");
-  if (daysApart(a.orderDate, b.orderDate) <= SAME_GOODS_DAYS) {
+  if (daysApart(a.orderDate, b.orderDate) <= SAME_GOODS_DAYS && !(a.contractId && a.contractId === b.contractId)) {
     const g = goodsKey(a.items);
     if (g && g === goodsKey(b.items)) out.push("goods");
   }

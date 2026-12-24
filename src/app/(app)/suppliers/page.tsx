@@ -5,7 +5,8 @@ import { can, PERMS } from "@/lib/permissions";
 import { supplierList } from "@/lib/services/suppliers";
 import { opt, selectOptions } from "@/lib/services/refs";
 import { addDays, fmtDate, fmtMoney, SUPPLIER_STATUS_LABEL, SUPPLIER_STATUS_TONE, today } from "@/lib/format";
-import { CONTRACT_TONE, CONTRACT_WARN_DAYS, contractState } from "@/lib/services/contracts";
+import { CONTRACT_TONE, CONTRACT_WARN_DAYS, termLabel, termState } from "@/lib/contracts";
+import { contractScope } from "@/lib/services/contracts";
 import { Badge, Card, Empty, LinkButton, PageHeader, Table, Td, Th } from "@/components/ui";
 import { ExportLink, FilterBar, FSelect, pageParams, Pagination, qp, SearchInput, SortTh, type SP } from "@/components/list";
 
@@ -30,6 +31,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
   else if (ct === "expiring") w.push(sql`ct.valid_until BETWEEN ${today()}::date AND ${soon}::date`);
   else if (ct === "expired") w.push(sql`ct.valid_until < ${today()}::date`);
   else if (ct === "problem") w.push(sql`(ct.id IS NULL OR ct.valid_until <= ${soon}::date)`);
+  if (ct) w.push(contractScope(u, sql`s.id`));
   const dir = qp(sp, "dir") === "asc" ? sql`ASC` : sql`DESC`;
   const order =
     qp(sp, "sort") === "amount" ? sql`COALESCE(o.amount,0) ${dir}` : qp(sp, "sort") === "debt" ? sql`COALESCE(o.delivered_amount,0) - COALESCE(o.paid_orders,0) - COALESCE(adv.advances,0) ${dir}` : qp(sp, "sort") === "last" ? sql`o.last_order ${dir} NULLS LAST` : sql`s.name ASC`;
@@ -90,8 +92,10 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
                     </Td>
                     <Td className="whitespace-nowrap">
                       {(() => {
-                        const st = contractState(r.contract_id ? { valid_until: r.contract_until } : null, d);
-                        return <Badge tone={CONTRACT_TONE[st]}>{st === "none" ? "нет" : st === "expired" ? "истёк" : r.contract_until ? `до ${fmtDate(r.contract_until)}` : "бессрочный"}</Badge>;
+                        if (!r.contract_visible) return <span className="text-slate-400" title="Договор видят ответственный закупщик и руководитель">—</span>;
+                        const until = r.contract_id ? r.contract_until : undefined;
+                        const badge = <Badge tone={CONTRACT_TONE[termState(until, d)]}>{termLabel(until, d)}</Badge>;
+                        return r.contract_id ? <Link href={`/contracts/${r.contract_id}`}>{badge}</Link> : badge;
                       })()}
                     </Td>
                     <Td className="text-xs">{r.buyers ?? <span className="text-slate-400">—</span>}</Td>

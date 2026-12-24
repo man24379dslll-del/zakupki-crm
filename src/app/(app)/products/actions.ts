@@ -71,6 +71,7 @@ export async function mergeProductsAction(_: ActionResult, fd: FormData): Promis
         await tx.update(schema.purchaseOrderItems).set({ productId: target }).where(eq(schema.purchaseOrderItems.productId, s));
         await tx.update(schema.deliveryItems).set({ productId: target }).where(eq(schema.deliveryItems.productId, s));
         await tx.update(schema.supplyPlanEntries).set({ productId: target }).where(eq(schema.supplyPlanEntries.productId, s));
+        await tx.update(schema.contractStages).set({ productId: target }).where(eq(schema.contractStages.productId, s));
         await tx.execute(sql`INSERT INTO product_suppliers (product_id, supplier_id, is_main) SELECT ${target}, supplier_id, false FROM product_suppliers WHERE product_id = ${s} ON CONFLICT DO NOTHING`);
         await tx.delete(schema.productSuppliers).where(eq(schema.productSuppliers.productId, s));
         await tx.update(schema.stockProducts).set({ productId: target }).where(eq(schema.stockProducts.productId, s));

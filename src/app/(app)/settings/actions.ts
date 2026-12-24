@@ -255,6 +255,7 @@ export async function mergeRefAction(_: ActionResult, fd: FormData): Promise<Act
       if (kind === "legal") {
         moved["Заказов"] = (await tx.update(schema.purchaseOrders).set({ legalEntityId: to }).where(eq(schema.purchaseOrders.legalEntityId, from)).returning({ id: schema.purchaseOrders.id })).length;
         moved["Оплат"] = (await tx.update(schema.payments).set({ legalEntityId: to }).where(eq(schema.payments.legalEntityId, from)).returning({ id: schema.payments.id })).length;
+        moved["Договоров"] = (await tx.update(schema.supplierContracts).set({ legalEntityId: to }).where(eq(schema.supplierContracts.legalEntityId, from)).returning({ id: schema.supplierContracts.id })).length;
         // история переносов: дубль юрлица удаляется, ссылки переходят на основную запись
         await tx.update(schema.orderTransfers).set({ fromLegalId: to }).where(eq(schema.orderTransfers.fromLegalId, from));
         await tx.update(schema.orderTransfers).set({ toLegalId: to }).where(eq(schema.orderTransfers.toLegalId, from));

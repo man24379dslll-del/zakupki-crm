@@ -37,7 +37,7 @@ export async function listTrash(u: SessionUser, f: { module?: string; q?: string
     SELECT t.*, COUNT(*) OVER()::int AS total FROM (
       SELECT 'purchases' AS module, 'order' AS type, o.id, o.deleted_at, 'Заказ ' || ${NO("o.number")} || ' · ' || s.name AS label FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id WHERE o.deleted_at IS NOT NULL
       UNION ALL SELECT 'purchases', 'supplier', id, deleted_at, 'Поставщик ' || name FROM suppliers WHERE deleted_at IS NOT NULL
-      UNION ALL SELECT 'purchases', 'contract', c.id, c.deleted_at, 'Договор ' || COALESCE('№ ' || c.number || ' ', '') || '· ' || s.name FROM supplier_contracts c JOIN suppliers s ON s.id = c.supplier_id WHERE c.deleted_at IS NOT NULL
+      UNION ALL SELECT 'purchases', 'contract', c.id, c.deleted_at, CASE WHEN c.parent_id IS NULL THEN 'Договор ' ELSE 'Доп. соглашение ' END || COALESCE('№ ' || c.number || ' ', '') || '· ' || s.name FROM supplier_contracts c JOIN suppliers s ON s.id = c.supplier_id WHERE c.deleted_at IS NOT NULL
       UNION ALL SELECT 'purchases', 'delivery', d.id, d.deleted_at, 'Поставка от ' || ${DMY("d.date")} || ' по заказу ' || ${NO("o.number")} FROM deliveries d JOIN purchase_orders o ON o.id = d.order_id WHERE d.deleted_at IS NOT NULL
       UNION ALL SELECT 'purchases', 'payment', p.id, p.deleted_at, 'Оплата ' || p.amount || ' ₽ от ' || COALESCE(${DMY("p.date")}, '—') FROM payments p WHERE p.deleted_at IS NOT NULL
       UNION ALL SELECT 'purchases', 'document', d.id, d.deleted_at, 'Документ «' || d.file_name || '»' || COALESCE(' · заказ ' || ${NO("o.number")}, '') FROM documents d LEFT JOIN purchase_orders o ON d.entity_type = 'order' AND o.id = d.entity_id WHERE d.deleted_at IS NOT NULL
@@ -97,6 +97,12 @@ export async function restoreRecord(tx: Tx, u: SessionUser, type: string, id: st
     const t = Object.hasOwn(TABLES, type) ? TABLES[type as keyof typeof TABLES] : null;
     if (!t) throw new UserError("Неверный тип");
     if (type === "user" && !can(u, PERMS.usersManage)) throw new UserError("Восстановить сотрудника может тот, у кого есть право «Управлять пользователями»");
+    if (type === "contract") {
+      const c = schema.supplierContracts;
+      const [doc] = await tx.select({ parentId: c.parentId }).from(c).where(eq(c.id, id));
+      const [main] = doc?.parentId ? await tx.select({ deletedAt: c.deletedAt }).from(c).where(eq(c.id, doc.parentId)) : [];
+      if (main?.deletedAt) throw new UserError("Сначала восстановите основной договор этого допсоглашения");
+    }
     await tx.update(t).set({ deletedAt: null } as never).where(eq(t.id, id));
     if (type === "delivery") {
       const [d] = await tx.select({ orderId: schema.deliveries.orderId }).from(schema.deliveries).where(eq(schema.deliveries.id, id));
