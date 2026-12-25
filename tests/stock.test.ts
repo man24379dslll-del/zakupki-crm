@@ -5,7 +5,7 @@ import { allocate, buildPlan, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type
 import ExcelJS from "exceljs";
 import { byName, guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
 import { boxCount, contactName, invoiceXlsx, longDate, parseInvoiceTemplate } from "../src/lib/stock/invoice";
-import { buildMovement, buildStock } from "../src/lib/stock/api";
+import { buildBuyout, buildMovement, buildStock } from "../src/lib/stock/api";
 import { moveMatrix, stockMatrix, warehouseGroups } from "../src/lib/stock/matrix";
 import { parseView, withView } from "../src/lib/stock/view";
 
@@ -69,7 +69,7 @@ test("склады и коробки узнаются по названию", ()
   assert.equal(guessBox("Нет такого товара"), null);
 });
 
-test("данные из СРМ: остаток, в пути — получателю, продажи = списано по заказам − возвраты, транзитный склад — как есть", () => {
+test("данные из СРМ: остаток, в пути — получателю, расход = собрано × доля выкупа, транзитный склад — как есть", () => {
   const r = buildStock(
     [
       { name_store: "(FG)Склад РЦ Москва", name_product_stock: "Адмирал", balance: 500 },
@@ -85,15 +85,28 @@ test("данные из СРМ: остаток, в пути — получате
       { name_store: "(FG)Склад фасовки Калуга", name_product_stock: "Адмирал", id_type_doc: "loses", income: 0, outcome: 100 },
       { name_store: "(FG)Склад фасовки Тула", name_product_stock: "Адмирал", id_type_doc: "return", income: 5, outcome: 0 },
     ],
-    14,
+    4,
+    (store) => (/Калуга/.test(store) ? 0.6 : 1),
   );
-  assert.equal(r.salesDays, 14);
-  assert.deepEqual(r.warehouses.map((w) => w.name), ["(FG)Склад РЦ Москва", "(FG)Склад фасовки Калуга", "Транзитный склад для перемещения", "(FG)Склад фасовки Тула"]);
+  assert.equal(r.salesDays, 4);
+  assert.deepEqual(r.warehouses.map((w) => w.name), ["(FG)Склад РЦ Москва", "(FG)Склад фасовки Калуга", "Транзитный склад для перемещения"], "склад, где только возврат, расхода не даёт");
   assert.equal(r.warehouses[2].items[0].qty, 40, "транзитный склад приходит как есть: в заявки он не попадает — его склад помечен «не учитывать»");
   const k = r.warehouses[1].items;
-  assert.deepEqual(k.find((i) => i.name === "Адмирал"), { name: "Адмирал", qty: 15, inTransit: 90, avgDaily: 2 }, "списание (не по заказу) — не продажа");
+  assert.deepEqual(k.find((i) => i.name === "Адмирал"), { name: "Адмирал", qty: 15, inTransit: 90, avgDaily: 5 }, "(30 × 0,6 + 2) ÷ 4: свежий возврат уже учтён долей, списание — не продажа");
   assert.deepEqual(k.find((i) => i.name === "Лимозор"), { name: "Лимозор", qty: 0, inTransit: 54, avgDaily: 0 });
-  assert.equal(r.warehouses[3].items[0].avgDaily, 0, "вернули больше, чем продали, — не минус");
+});
+
+test("доля выкупа: собрано и не вернулось по тому же заказу, склад × товар, мало заказов — ближе к общей", () => {
+  const m = (store: string, product: string, id_order: number | null, quantity: number) => ({ name_store: store, name_product_stock: product, id_order, quantity });
+  // А: из 1000 вернулось 500, Б: из 1000 — 100; товар везде один, общая доля 70%
+  const packed = [m("А", "Адмирал", 1, 1000), m("Б", "Адмирал", 2, 1000)];
+  const b = buildBuyout(packed, [m("А", "Адмирал ", 1, 500), m("Б", "Адмирал", 2, 100), m("Б", "Адмирал", 99, 300), m("Б", "Лимозор", 2, 5)]);
+  assert.ok(Math.abs(b("А", "Адмирал") - 0.504) < 0.001 && Math.abs(b("Б", "Адмирал") - 0.896) < 0.001, "чужой заказ и другой товар не вычитаются");
+  assert.ok(Math.abs(b("Новый склад", "Новый товар") - 0.7) < 1e-9, "нет данных — общая доля");
+  const one = buildBuyout([...packed, m("В", "Адмирал", 3, 1)], [m("А", "Адмирал", 1, 500), m("Б", "Адмирал", 2, 100), m("В", "Адмирал", 3, 1)]);
+  assert.ok(one("В", "Адмирал") > 0.6, "один возврат на складе — ещё не 0%");
+  assert.equal(buildBuyout([m("А", "Адмирал", 1, 5)], [m("А", "Адмирал", 1, 9)])("А", "Адмирал"), 1, "данных нет — без поправки");
+  assert.equal(buildBuyout([m("А", "X", 1, 100), m("Б", "Y", 2, 100)], [m("Б", "X", 2, 0), m("Б", "Y", 2, 50)])("А", "X"), 1, "не больше 100%");
 });
 
 test("накладная: коробки, дата, имя получателя", async () => {

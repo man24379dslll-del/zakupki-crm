@@ -6,8 +6,9 @@ import { normKey } from "../normalize";
  * buildStock — чистая сборка ответов в остатки по складам (тесты: tests/stock.test.ts).
  */
 export const DEFAULT_API_URL = "https://reports5.apifito.net/api/private/mcp_stock.php";
-/** продажи = списано по заказам и мелкие продажи минус возвращённое курьером */
-export const SALE_TYPES = ["complect", "sales"];
+/** расход = собрано по заказам × доля выкупа + мелкие продажи (они без возврата); возвраты — для движения за период и доли выкупа */
+const ORDER_TYPE = "complect";
+export const SALE_TYPES = [ORDER_TYPE, "sales"];
 export const RETURN_TYPES = ["return"];
 /** через этот склад товар только едет: заводится с пометкой «не учитывать», в заявки не входит, виден только в таблице */
 export const isTransitStore = (name: string) => /транзит/i.test(name);
@@ -42,7 +43,51 @@ export interface ApiMove {
   outcome: number | string;
 }
 
-export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], moves: ApiMove[], days: number): StockReport {
+/** Строка журнала движений по заказу */
+export interface ApiOrderMove {
+  name_store: string;
+  name_product_stock: string;
+  id_order: number | string | null;
+  quantity: number | string;
+}
+export type Buyout = (store: string, product: string) => number;
+/** столько «средних» штук подмешивается к доле: у склада или товара с парой заказов она не скачет от 0 до 100% */
+const SMOOTH = 20;
+
+/**
+ * Доля выкупа (0…1). Отметки «выкуплено» в СРМ нет: выкуплено = собрано по заказу и не вернулось на склад.
+ * packed — сборка за время, когда возвраты уже успели прийти, returned — возвраты с начала того же времени по сегодня.
+ * Доля = доля склада × доля товара ÷ общая: по складам выкуп различается вдвое, а по паре «склад и товар» заказов мало.
+ */
+export function buildBuyout(packed: ApiOrderMove[], returned: ApiOrderMove[]): Buyout {
+  const key = (r: ApiOrderMove) => (r.id_order ? `${r.id_order}|${normKey(r.name_product_stock)}` : null);
+  const back = new Map<string, number>();
+  for (const r of returned) {
+    const k = key(r);
+    if (k) back.set(k, (back.get(k) ?? 0) + (Number(r.quantity) || 0));
+  }
+  type Sum = { packed: number; kept: number };
+  const all: Sum = { packed: 0, kept: 0 };
+  const stores = new Map<string, Sum>();
+  const products = new Map<string, Sum>();
+  const of = (m: Map<string, Sum>, k: string) => m.get(k) ?? m.set(k, { packed: 0, kept: 0 }).get(k)!;
+  for (const r of packed) {
+    const q = Number(r.quantity) || 0;
+    const k = key(r);
+    const b = k ? Math.min(q, back.get(k) ?? 0) : 0;
+    if (k && b) back.set(k, back.get(k)! - b);
+    for (const s of [all, of(stores, normKey(r.name_store)), of(products, normKey(r.name_product_stock))]) {
+      s.packed += q;
+      s.kept += q - b;
+    }
+  }
+  if (!all.packed || !all.kept) return () => 1;
+  const total = all.kept / all.packed;
+  const share = (s: Sum | undefined) => ((s?.kept ?? 0) + SMOOTH * total) / ((s?.packed ?? 0) + SMOOTH);
+  return (store, product) => Math.min(1, (share(stores.get(normKey(store))) * share(products.get(normKey(product)))) / total);
+}
+
+export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], moves: ApiMove[], days: number, buyout: Buyout): StockReport {
   const stores = new Map<string, { name: string; items: Map<string, StockItem> }>();
   const item = (store: string, product: string) => {
     const s = stores.get(normKey(store)) ?? stores.set(normKey(store), { name: store.trim(), items: new Map() }).get(normKey(store))!;
@@ -70,13 +115,12 @@ export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], move
     }
   const sold = new Map<StockItem, number>();
   for (const m of moves) {
-    const sign = SALE_TYPES.includes(m.id_type_doc) ? 1 : RETURN_TYPES.includes(m.id_type_doc) ? -1 : 0;
-    if (!sign) continue;
+    if (!SALE_TYPES.includes(m.id_type_doc)) continue;
     const i = item(m.name_store, m.name_product_stock);
-    if (i) sold.set(i, (sold.get(i) ?? 0) + sign * (Number(sign > 0 ? m.outcome : m.income) || 0));
+    const share = m.id_type_doc === ORDER_TYPE ? buyout(m.name_store, m.name_product_stock) : 1;
+    if (i) sold.set(i, (sold.get(i) ?? 0) + share * (Number(m.outcome) || 0));
   }
-  // вернули больше, чем продали за период (возврат старой продажи) — считаем, что продаж не было
-  for (const [i, q] of sold) i.avgDaily = Math.max(0, q) / days;
+  for (const [i, q] of sold) i.avgDaily = q / days;
   return {
     salesDays: days,
     warehouses: [...stores.values()].map((s) => ({
@@ -139,26 +183,41 @@ const sales = (from: string, to: string, cfg: Cfg) =>
       date_from: from,
       date_to: to,
       group_by: ["store", "product", "type"],
-      id_type_doc: [...SALE_TYPES, ...RETURN_TYPES],
+      id_type_doc: SALE_TYPES,
     },
     cfg,
   );
 
-/** Остатки сейчас, товар в пути и продажи за последние days полных дней (до вчера включительно) */
-export async function fetchStock(cfg: Cfg, days: number, today: string): Promise<StockReport> {
-  const [balance, transfers, moves] = await Promise.all([
+/** Почти все возвраты (98%) приходят за 14 дней: доля выкупа — по заказам, собранным за 4 недели до этого */
+export const RETURN_LAG = 14;
+const BUYOUT_DAYS = 28;
+/** Доля выкупа по данным на конец дня last (включительно) */
+export async function fetchBuyout(cfg: Cfg, last: string): Promise<Buyout> {
+  const to = shiftDate(last, -RETURN_LAG);
+  const from = shiftDate(to, 1 - BUYOUT_DAYS);
+  const [packed, returned] = await Promise.all([
+    callAll<ApiOrderMove>("stock_movements_search", { date_from: from, date_to: to, id_type_doc: [ORDER_TYPE] }, cfg),
+    callAll<ApiOrderMove>("stock_movements_search", { date_from: from, date_to: last, id_type_doc: RETURN_TYPES }, cfg),
+  ]);
+  return buildBuyout(packed, returned);
+}
+
+/** Остатки сейчас, товар в пути и расход за последние days полных дней (до вчера включительно) */
+export async function fetchStock(cfg: Cfg, days: number, today: string, buyout: Promise<Buyout>): Promise<StockReport> {
+  const [balance, transfers, moves, share] = await Promise.all([
     callAll<ApiBalance>("stock_balance", { group_by: "store_product" }, cfg),
     callAll<ApiTransfer>("stock_transfers", { in_transit_only: true, with_products: true }, cfg),
     sales(shiftDate(today, -days), shiftDate(today, -1), cfg),
+    buyout,
   ]);
   if (!balance.length) throw new StockApiError("СРМ не вернула остатков");
-  return buildStock(balance, transfers, moves, days);
+  return buildStock(balance, transfers, moves, days, share);
 }
 
-/** Остатки на конец дня date и продажи за days дней по этот день включительно. Товар в пути на прошлую дату СРМ не отдаёт */
-export async function fetchStockAt(cfg: Cfg, date: string, days: number): Promise<StockReport> {
-  const [balance, moves] = await Promise.all([callAll<ApiBalance>("stock_balance", { group_by: "store_product", date: shiftDate(date, 1) }, cfg), sales(shiftDate(date, 1 - days), date, cfg)]);
-  return buildStock(balance, [], moves, days);
+/** Остатки на конец дня date и расход за days дней по этот день включительно. Товар в пути на прошлую дату СРМ не отдаёт */
+export async function fetchStockAt(cfg: Cfg, date: string, days: number, buyout: Promise<Buyout>): Promise<StockReport> {
+  const [balance, moves, share] = await Promise.all([callAll<ApiBalance>("stock_balance", { group_by: "store_product", date: shiftDate(date, 1) }, cfg), sales(shiftDate(date, 1 - days), date, cfg), buyout]);
+  return buildStock(balance, [], moves, days, share);
 }
 
 /** Движение товара за период по складу и товару. other — всё, что не попало в остальные столбцы (инвентаризация и т. п.): начало + движение = конец */

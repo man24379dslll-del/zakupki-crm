@@ -8,7 +8,7 @@ export const wk = (v: number | null) => (v === null ? "—" : v >= 100 ? "100+" 
 export function Weeks({ value, min }: { value: number | null; min: number }) {
   if (value === null)
     return (
-      <span className="text-slate-400" title="За последние дни продаж не было">
+      <span className="text-slate-400" title="За последние дни заказов с этим товаром не собирали">
         нет продаж
       </span>
     );
@@ -16,8 +16,8 @@ export function Weeks({ value, min }: { value: number | null; min: number }) {
 }
 
 export function reportInfo(d: StockData) {
-  const days = d.snapshot.salesDays ? ` · расход — по продажам за ${d.snapshot.salesDays} дн.` : "";
-  if (d.snapshot.at) return `Остатки на конец дня ${d.snapshot.at.split("-").reverse().join(".")} по данным СРМ · расход — по продажам за ${d.snapshot.salesDays} дн. по этот день · товар в пути на прошлую дату не показывается`;
+  const days = d.snapshot.salesDays ? ` · расход — выкупленное за ${d.snapshot.salesDays} дн.` : "";
+  if (d.snapshot.at) return `Остатки на конец дня ${d.snapshot.at.split("-").reverse().join(".")} по данным СРМ · расход — выкупленное за ${d.snapshot.salesDays} дн. по этот день · товар в пути на прошлую дату не показывается`;
   if (d.snapshot.source === "file") return `Отчёт из Excel, загружен ${fmtDateTime(d.snapshot.createdAt)}${days}`;
   return `Данные из СРМ на ${fmtDateTime(d.snapshot.createdAt)}${days}`;
 }

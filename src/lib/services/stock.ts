@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/audit";
 import { normKey } from "@/lib/normalize";
 import { buildPlan, DEFAULT_NORMS, type CalcRow, type Norms } from "@/lib/stock/calc";
 import { today } from "@/lib/format";
-import { DEFAULT_API_URL, fetchMovement, fetchStock, fetchStockAt, isTransitStore, StockApiError, type MoveItem, type StockReport } from "@/lib/stock/api";
+import { DEFAULT_API_URL, fetchBuyout, fetchMovement, fetchStock, fetchStockAt, isTransitStore, shiftDate, StockApiError, type Buyout, type MoveItem, type StockReport } from "@/lib/stock/api";
 import { FAKE_STOCK, guessBox, guessWarehouse, warehouseShort } from "@/lib/stock/refs";
 import { ITEM_STATS } from "./orders";
 
@@ -19,7 +19,7 @@ export async function loadNorms(): Promise<Norms> {
 }
 
 /** За сколько дней брать продажи для среднего расхода; хранится рядом с нормами */
-export const DEFAULT_SALES_DAYS = 14;
+export const DEFAULT_SALES_DAYS = 3;
 export async function loadSalesDays(): Promise<number> {
   const [r] = await db.select().from(schema.settings).where(eq(schema.settings.key, NORMS_KEY));
   const v = Number((r?.value as { salesDays?: number } | undefined)?.salesDays);
@@ -96,6 +96,18 @@ export function stockApiConfig() {
   const token = (process.env.STOCK_MCP_TOKEN ?? "").trim();
   return token ? { url: (process.env.STOCK_MCP_URL ?? "").trim() || DEFAULT_API_URL, token } : null;
 }
+/** Доля выкупа меняется медленно, а заказов за 6 недель много: считается раз в сутки на каждую дату и держится в памяти */
+const shares: Map<string, Promise<Buyout>> = ((globalThis as { __stockBuyout?: Map<string, Promise<Buyout>> }).__stockBuyout ??= new Map());
+function buyoutOn(cfg: { url: string; token: string }, last: string) {
+  const hit = shares.get(last);
+  if (hit) return hit;
+  if (shares.size > 15) shares.delete(shares.keys().next().value!);
+  const job = fetchBuyout(cfg, last);
+  shares.set(last, job);
+  job.catch(() => shares.delete(last));
+  return job;
+}
+
 /** Данные старше этого обновляются сами, когда кто-то открывает «Остатки» */
 export const STALE_MS = 60 * 60 * 1000;
 
@@ -110,7 +122,7 @@ export function refreshStock(userId: string | null) {
   if (!cfg) return Promise.reject(new StockApiError("Подключение к СРМ не настроено: на сервере не задан ключ доступа STOCK_MCP_TOKEN"));
   state.running ??= (async () => {
     try {
-      const r = await ingestReport(await fetchStock(cfg, await loadSalesDays(), today()), { userId });
+      const r = await ingestReport(await fetchStock(cfg, await loadSalesDays(), today(), buyoutOn(cfg, shiftDate(today(), -1))), { userId });
       state.error = null;
       return r;
     } catch (e) {
@@ -222,7 +234,7 @@ const ids = (refs: Refs, store: string, product: string) => ({ warehouseId: refs
 export async function loadStockAt(date: string): Promise<StockData> {
   const cfg = needApi();
   const [refs, days] = await Promise.all([loadRefs(), loadSalesDays()]);
-  const report = await remember(`at|${date}|${days}`, () => fetchStockAt(cfg, date, days));
+  const report = await remember(`at|${date}|${days}`, () => fetchStockAt(cfg, date, days, buyoutOn(cfg, date)));
   const raw: RawRow[] = [];
   for (const w of report.warehouses)
     for (const i of w.items) {

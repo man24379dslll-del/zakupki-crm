@@ -43,7 +43,7 @@ export default async function StockNormsPage() {
             <Field label="Закупка: закупать до">
               <Input name="buyTarget" defaultValue={weeksInput(norms.buy.target)} inputMode="decimal" required />
             </Field>
-            <Field label="Средний расход: продажи за, дней" hint="Списано по заказам минус возвраты, по данным СРМ">
+            <Field label="Средний расход: за сколько дней" hint="Собрано по заказам × доля выкупа, по данным СРМ">
               <Input name="salesDays" defaultValue={String(salesDays)} inputMode="numeric" required />
             </Field>
           </fieldset>
