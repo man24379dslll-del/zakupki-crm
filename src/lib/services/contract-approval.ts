@@ -4,6 +4,7 @@ import { db, schema, type Tx } from "@/db";
 import { logActivity, notify } from "@/lib/audit";
 import { AccessError } from "@/lib/auth";
 import { APPROVAL_ROUTE, checkTerms, DEFAULT_RULES, type ApprovalRules, type Finding } from "@/lib/contract-approval";
+import { checkClauses, findClauses, type Clause } from "@/lib/contract-clauses";
 import { checkText } from "@/lib/contract-text";
 import { docTitle } from "@/lib/contracts";
 import { docxText } from "@/lib/docx";
@@ -74,10 +75,19 @@ export async function reviewDoc(root: ContractView, doc: DocView): Promise<Findi
   const [rules, avg, texts] = await Promise.all([approvalRules(), averages([...new Set(doc.stages.map((s) => s.productId))]), wordTexts(doc.fileIds)]);
   const out = checkTerms(doc, { hasLegal: !!root.legalId, signed: root.docs.filter((d) => d.id !== doc.id && !d.isDraft), avg, rules, today: today() });
   const read = texts.filter((t) => t.text);
-  if (read.length) out.push(...checkText(doc, read.map((t) => t.text).join("\n")));
+  if (read.length) {
+    const text = read.map((t) => t.text).join("\n");
+    out.push(...checkText(doc, text), ...checkClauses(text, rules, !!doc.parentId));
+  }
   for (const t of texts.filter((x) => x.revisions)) out.push({ key: `rev:${t.id}`, level: "bad", title: "В файле остались исправления", detail: `«${t.name}»: в Word есть непринятые правки. Примите или отклоните их и прикрепите файл заново.` });
   if (doc.fileIds.length && !read.length) out.push({ key: "scan", level: "warn", title: "Текст файла не прочитан", detail: "Программа читает только файлы Word (.docx). Сверьте цифры с файлом сами или прикрепите Word." });
   return out.sort((a, b) => Number(b.level === "bad") - Number(a.level === "bad"));
+}
+
+/** Места в договоре по каждому пункту правил; null — нет файла Word, искать не в чем */
+export async function docClauses(doc: DocView, rules: ApprovalRules): Promise<Clause[] | null> {
+  const read = (await wordTexts(doc.fileIds)).filter((t) => t.text);
+  return read.length ? findClauses(read.map((t) => t.text).join("\n"), rules.text) : null;
 }
 
 async function usersWith(perm: Perm, tx: X): Promise<string[]> {

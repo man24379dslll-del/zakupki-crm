@@ -348,15 +348,17 @@ export async function saveRulesAction(_: ActionResult, fd: FormData): Promise<Ac
       if (v !== null && (!Number.isFinite(v) || v < 0 || v > max)) throw new UserError(`Проверьте поле «${label}»`);
       return v;
     };
+    const lines = (k: string) => String(fd.get(k) ?? "").split("\n").map((x) => x.trim().slice(0, 300)).filter(Boolean).slice(0, 30);
     const old = await approvalRules();
     const next = {
       maxAdvance: number("maxAdvance", "Аванс", 100),
       maxGrowth: number("maxGrowth", "Рост цены", 1000),
       minRestDays: number("minRestDays", "Отсрочка", 365),
-      text: String(fd.get("text") ?? "").split("\n").map((x) => x.trim().slice(0, 300)).filter(Boolean).slice(0, 30),
+      text: lines("text"),
+      risky: lines("risky"),
     };
-    const flat = (r: typeof next) => ({ ...r, text: r.text.join("; ") });
-    const changes = diff(flat(old), flat(next), { maxAdvance: "Аванс не больше, %", maxGrowth: "Рост цены не больше, %", minRestDays: "Отсрочка не меньше, дней", text: "Проверить в тексте" });
+    const flat = (r: typeof next) => ({ ...r, text: r.text.join("; "), risky: r.risky.join("; ") });
+    const changes = diff(flat(old), flat(next), { maxAdvance: "Аванс не больше, %", maxGrowth: "Рост цены не больше, %", minRestDays: "Отсрочка не меньше, дней", text: "Проверить в тексте", risky: "Опасные слова" });
     await db.transaction(async (tx) => {
       await tx.insert(schema.settings).values({ key: "contractRules", value: next }).onConflictDoUpdate({ target: schema.settings.key, set: { value: next } });
       if (Object.keys(changes).length) await logActivity(tx, { userId: u.id, action: "update", entityType: "settings", entityId: "contractRules", summary: "Изменены правила проверки договоров", changes });

@@ -3,7 +3,8 @@ import { can, PERMS, type SessionUser } from "@/lib/permissions";
 import { APPROVAL_ROUTE, DOC_STATE, type Finding } from "@/lib/contract-approval";
 import { docTitle } from "@/lib/contracts";
 import { fmtDate, fmtDateTime, today } from "@/lib/format";
-import { approvalRules, reviewDoc, type ApprovalRound } from "@/lib/services/contract-approval";
+import type { Quote } from "@/lib/contract-clauses";
+import { approvalRules, docClauses, reviewDoc, type ApprovalRound } from "@/lib/services/contract-approval";
 import type { ContractView, DocView } from "@/lib/services/contracts";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/client";
 import { Badge, Card, cn, Field, Input, Textarea } from "@/components/ui";
@@ -16,6 +17,8 @@ const Mark = ({ f }: { f: Finding }) => (
   </div>
 );
 
+const Place = ({ q }: { q: Quote }) => <p className="mt-1 whitespace-pre-wrap break-words border-l-2 border-slate-200 pl-2 text-slate-600">{q.before}<mark className="rounded bg-amber-100 px-0.5 text-slate-800">{q.hit}</mark>{q.after}</p>;
+
 /** Согласование неподписанного документа: замечания, решение, подпись, история */
 export async function ApprovalCard({ c, doc, u, rounds }: { c: ContractView; doc: DocView; u: SessionUser; rounds: ApprovalRound[] }) {
   const st = doc.state;
@@ -27,6 +30,8 @@ export async function ApprovalCard({ c, doc, u, rounds }: { c: ContractView; doc
   // отправленное показываем с теми замечаниями, которые были при отправке
   const frozen = waits || st === "approved";
   const [findings, rules] = await Promise.all([frozen && last ? last.findings : reviewDoc(c, doc), approvalRules()]);
+  const showText = (mine || (canEdit && !frozen)) && rules.text.length > 0;
+  const clauses = showText ? await docClauses(doc, rules) : null;
   const bad = findings.filter((f) => f.level === "bad");
   const warn = findings.filter((f) => f.level === "warn");
   const answers = st === "approved" ? Object.assign({}, ...(last?.steps ?? []).map((s) => s.answers)) as Record<string, string> : {};
@@ -47,13 +52,29 @@ export async function ApprovalCard({ c, doc, u, rounds }: { c: ContractView; doc
               {mine && bad.length > 0 && <li className="text-slate-500">Серьёзные замечания — ниже, рядом с решением.</li>}
             </ul>
           )}
-          <p className="mt-2 text-xs text-slate-500">Программа проверяет внесённые цифры и сверяет их с Word. Смысл условий она не оценивает: договор всё равно нужно прочитать.{doc.fileIds.length > 0 && <> <Link href={`/contracts/${doc.id}/text`} className="text-brand-700 hover:underline">Текст без названий и ФИО</Link></>}</p>
+          <p className="mt-2 text-xs text-slate-500">Программа проверяет внесённые цифры, сверяет их с Word и ищет опасные слова. Смысл условий она не оценивает: договор всё равно нужно прочитать.{doc.fileIds.length > 0 && <> <Link href={`/contracts/${doc.id}/text`} className="text-brand-700 hover:underline">Текст без названий и ФИО</Link></>}</p>
         </div>
 
-        {(mine || (canEdit && !frozen)) && rules.text.length > 0 && (
+        {showText && (
           <details open={mine}>
-            <summary className="cursor-pointer font-medium text-slate-800">Проверьте в тексте сами ({rules.text.length})</summary>
-            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-slate-600">{rules.text.map((t, i) => <li key={i}>{t}</li>)}</ul>
+            <summary className="cursor-pointer font-medium text-slate-800">Прочитайте в договоре ({rules.text.length})</summary>
+            {!clauses && <p className="mt-1 text-slate-500">Найти эти места в тексте программа может только в файле Word (.docx).</p>}
+            <ul className="mt-2 space-y-3">
+              {(clauses ?? rules.text.map((rule) => ({ rule, quotes: [], more: 0, sure: false }))).map((x, i) => (
+                <li key={i}>
+                  <div className="font-medium text-slate-700">{x.rule}</div>
+                  {x.quotes[0] && <Place q={x.quotes[0]} />}
+                  {x.quotes.length > 1 && (
+                    <details>
+                      <summary className="mt-1 cursor-pointer text-brand-700">Ещё мест: {x.quotes.length - 1 + x.more}</summary>
+                      {x.quotes.slice(1).map((q, k) => <Place key={k} q={q} />)}
+                      {x.more > 0 && <p className="mt-1 text-slate-500">Остальные {x.more} смотрите в файле.</p>}
+                    </details>
+                  )}
+                  {clauses && !x.quotes.length && <p className="mt-1 text-amber-700">{!x.sure ? "Программа не нашла этих слов, посмотрите сами." : doc.parentId ? "В доп. соглашении об этом не сказано: действует основной договор." : "В договоре не нашли."}</p>}
+                </li>
+              ))}
+            </ul>
           </details>
         )}
 
