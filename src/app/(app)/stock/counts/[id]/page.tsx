@@ -99,7 +99,7 @@ function Planned({ c, work, edit }: { c: CountData; work: boolean; edit: boolean
           <li>Договоритесь с ответственным: в день инвентаризации склад останавливает отгрузки и приёмку. Собранные, но не отданные курьеру заказы и непринятые возвраты откладывают — их не считают.</li>
           <li>Когда склад остановлен, нажмите «Начать». Программа возьмёт из СРМ, сколько товара числится на складе.</li>
           <li>Скачайте бланк и отправьте складу. В бланке нет учётных количеств — склад считает вслепую.</li>
-          <li>Склад присылает заполненный бланк — загрузите его или впишите количество вручную.</li>
+          <li>Склад присылает заполненный бланк или PDF документа «Инвентаризация» из СРМ — загрузите файл или впишите количество вручную.</li>
           <li>Где счёт не сошёлся с учётом, программа попросит пересчитать ещё раз: отправьте складу бланк повторного пересчёта, не говоря, в какую сторону расхождение.</li>
           <li>Проверьте расхождения и утвердите акт.</li>
         </ol>
@@ -136,7 +136,7 @@ function Counting({ c }: { c: CountData }) {
     <div className="space-y-4">
       {recount ? (
         <Alert>
-          По {lines.length} товар(ам) счёт не сошёлся с учётом. Скачайте бланк повторного пересчёта и отправьте складу: пусть пересчитают эти товары заново. Когда пришлют — загрузите бланк или впишите количество.
+          По {lines.length} товар(ам) счёт не сошёлся с учётом. Скачайте бланк повторного пересчёта и отправьте складу: пусть пересчитают эти товары заново. Когда пришлют — загрузите бланк (или PDF из СРМ) или впишите количество.
         </Alert>
       ) : (
         <Alert tone="blue">
@@ -144,15 +144,15 @@ function Counting({ c }: { c: CountData }) {
           каждого товара; нет товара — 0. Брак и просрочку склад считает вместе со всем товаром и отдельно указывает, сколько из них брака.
         </Alert>
       )}
-      <Card title="Бланк Excel" actions={<span className="text-xs text-slate-500">отправьте складу, а заполненный загрузите</span>}>
+      <Card title="Файл пересчёта" actions={<span className="text-xs text-slate-500">бланк отправьте складу, а заполненный загрузите; подойдёт и PDF из СРМ</span>}>
         <div className="flex flex-wrap items-end gap-4">
           <a href={`/api/stock/count/${c.id}/blank`} className={btnClass("secondary", "md")}>
             ⬇ Скачать бланк{recount ? " повторного пересчёта" : ""}
           </a>
           <ActionForm action={uploadBlankAction} className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="id" value={c.id} />
-            <Field label="Заполненный бланк">
-              <input type="file" name="file" accept=".xlsx" required className="text-sm" />
+            <Field label="Заполненный бланк или PDF из СРМ">
+              <input type="file" name="file" accept=".xlsx,.pdf" required className="text-sm" />
             </Field>
             <SubmitButton variant="secondary">Загрузить</SubmitButton>
           </ActionForm>

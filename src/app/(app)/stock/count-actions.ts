@@ -11,7 +11,8 @@ import { fmtDate, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { StockApiError } from "@/lib/stock/api";
 import { BlankError, checkRegrade, compare, needRecount, parseCountBlank, parseQty, suggestRegrades, writeoffFromCount } from "@/lib/stock/count";
-import { ACTIVE, bookFromApi, getCount, getWriteoff, movesSince, recountIds, costsFromApi, warehousePeople, type CountData } from "@/lib/services/counts";
+import { isPdf, matchCountPdf, readCountPdf, type PdfDoc } from "@/lib/stock/count-pdf";
+import { ACTIVE, bookFromApi, crmTime, getCount, getWriteoff, movesSince, recountIds, costsFromApi, warehousePeople, type CountData } from "@/lib/services/counts";
 import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -142,7 +143,7 @@ export async function startCountAction(_: ActionResult, fd: FormData): Promise<A
 // ---------- пересчёт: сохранить, загрузить бланк, сдать ----------
 type Extra = { name: string; counted: number; defect: number | null };
 
-async function writeCounts(c: CountData, values: Map<string, { q: number | null; d: number | null }>, extras: Extra[], userId: string) {
+async function writeCounts(c: CountData, values: Map<string, { q: number | null; d: number | null }>, extras: Extra[], userId: string, source = "") {
   const phase = c.status as "COUNTING" | "RECOUNT";
   const allowed = phase === "COUNTING" ? new Set(c.lines.map((l) => l.id)) : recountIds(c);
   const known = new Map(c.lines.map((l) => [normKey(l.name), l]));
@@ -179,7 +180,7 @@ async function writeCounts(c: CountData, values: Map<string, { q: number | null;
       action: "update",
       entityType: "stock",
       entityId: c.id,
-      summary: `Внесён пересчёт по инвентаризации № ${c.number} (${c.warehouse}): строк ${values.size}${extras.length ? `, найдено не из списка ${extras.length}` : ""}`,
+      summary: `Внесён пересчёт по инвентаризации № ${c.number} (${c.warehouse})${source}: строк ${values.size}${extras.length ? `, найдено не из списка ${extras.length}` : ""}`,
     });
   });
 }
@@ -279,15 +280,59 @@ export async function saveCountsAction(_: ActionResult, fd: FormData): Promise<A
   });
 }
 
+const some = (list: string[]) => `${list.slice(0, 5).join("; ")}${list.length > 5 ? ` и ещё ${list.length - 5}` : ""}`;
+const docTime = (d: string) => `${fmtDate(d.slice(0, 10))} ${d.slice(11, 16)}`;
+
+/** Что в документе не так с этой инвентаризацией: чужой склад, не завершён, сделан до снятия учёта */
+function pdfDoubts(doc: PdfDoc, c: CountData) {
+  const out: string[] = [];
+  if (!doc.warehouse || normKey(doc.warehouse) !== c.warehouseKey) out.push(`Документ по складу «${doc.warehouse ?? "не указан"}», а инвентаризация — «${c.warehouseName}».`);
+  if (doc.status && !/^заверш/i.test(doc.status)) out.push(`Документ в СРМ не завершён: статус «${doc.status}».`);
+  const started = c.startedAt ? crmTime(c.startedAt) : null;
+  if (doc.date && started && doc.date < started)
+    out.push(`Документ сделан ${docTime(doc.date)}, а учётный остаток снят позже — ${docTime(started)}. Если документ уже изменил остатки в СРМ, расхождений программа не увидит.`);
+  return out;
+}
+
+/** Документ «Инвентаризация» из СРМ в PDF: товары — по названию, брака в нём нет (введённый раньше остаётся) */
+async function uploadPdf(c: CountData, buf: Buffer, ids: Set<string>, userId: string, confirmed: boolean): Promise<ActionResult> {
+  const doc = await readCountPdf(buf).catch((e) => {
+    throw e instanceof BlankError ? new UserError(e.message) : e;
+  });
+  const doubts = pdfDoubts(doc, c);
+  if (doubts.length && !confirmed) return { needConfirm: `${doubts.join("\n")}\nВсё равно загрузить?` };
+  const hidden = await db.select({ key: schema.stockProducts.key }).from(schema.stockProducts).where(eq(schema.stockProducts.isIgnored, true));
+  const m = matchCountPdf(doc.rows, c.lines, ids, new Set(hidden.map((g) => g.key)));
+  if (!m.values.size) throw new UserError("Ни один товар из документа не нашёлся в списке этой инвентаризации. Проверьте, тот ли файл");
+  const recount = c.status === "RECOUNT";
+  const extras = recount ? [] : m.extra.map((x) => ({ ...x, defect: null }));
+  const defect = new Map(c.lines.map((l) => [l.id, l.defect]));
+  const title = `документ СРМ${doc.number ? ` № ${doc.number}` : ""}${doc.date ? ` от ${docTime(doc.date)}` : ""}`;
+  await writeCounts(c, new Map([...m.values].map(([id, q]) => [id, { q, d: recount ? null : (defect.get(id) ?? 0) }])), extras, userId, `, ${title}`);
+  done(c.id);
+  return {
+    ok: [
+      `Загружен ${title}. Заполнено строк: ${m.values.size} из ${ids.size}${extras.length ? `, добавлено не из списка: ${some(extras.map((x) => x.name))}` : ""}.`,
+      m.manual.length ? `Впишите сами, сколько есть на складе: ${some(m.manual)}.` : "",
+      m.missing.length ? `Нет в документе: ${some(m.missing)}.` : "",
+      `Проверьте и нажмите «Сдать ${recount ? "повторный " : ""}пересчёт».`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  };
+}
+
 export async function uploadBlankAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
     const u = await requirePerm(PERMS.stockEdit);
     const c = await loadFor(fd, ["COUNTING", "RECOUNT"]);
     const f = fd.get("file");
-    if (!(f instanceof File) || !f.size) throw new UserError("Выберите заполненный бланк");
+    if (!(f instanceof File) || !f.size) throw new UserError("Выберите файл: заполненный бланк или PDF из СРМ");
     if (f.size > 10 * 1024 * 1024) throw new UserError("Файл больше 10 МБ");
     const ids = c.status === "COUNTING" ? new Set(c.lines.map((l) => l.id)) : recountIds(c);
-    const r = await parseCountBlank(Buffer.from(await f.arrayBuffer()), ids).catch((e) => {
+    const buf = Buffer.from(await f.arrayBuffer());
+    if (isPdf(buf)) return uploadPdf(c, buf, ids, u.id, fd.get("confirm") === "1");
+    const r = await parseCountBlank(buf, ids).catch((e) => {
       throw e instanceof BlankError ? new UserError(e.message) : e;
     });
     if (c.status === "RECOUNT" && r.extra.length) throw new UserError("В бланке повторного пересчёта есть новые товары — на этом шаге они не добавляются. Уберите их из файла");

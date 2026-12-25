@@ -56,7 +56,7 @@ export function ActionForm({ action, children, className, resetOnOk, confirmFiel
           </button>
         </div>
       )}
-      {s?.ok && <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{s.ok}</div>}
+      {s?.ok && <div className="mt-3 whitespace-pre-line rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{s.ok}</div>}
     </form>
     </PendingCtx.Provider>
   );
