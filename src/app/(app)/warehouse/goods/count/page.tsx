@@ -21,7 +21,7 @@ export default async function CountPage({ searchParams }: { searchParams: Promis
       <PageHeader help="wh-count" title={<>Пересчёт<TestBadge /></>} subtitle="Сколько товара на складе на самом деле, на конец дня" actions={<DayNav base="/warehouse/goods/count" date={date} />} />
       <div className="mb-4">
         <Alert tone="blue">
-          Считали утром, до отгрузок, — выберите вчерашний день. Нет товара — впишите 0, не считали — оставьте пусто.
+          Считали утром, до отправок, — выберите вчерашний день. Нет товара — впишите 0, не считали — оставьте пусто.
           {left > 0 && ` Ещё не считали ни разу: ${left} из ${goods.filter((g) => g.isActive).length}.`}
         </Alert>
       </div>

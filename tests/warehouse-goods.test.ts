@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { normKey } from "../src/lib/normalize";
-import { ledger, lineDiff, lineFields, notReceived, parseGoodsCell, transferMoves } from "../src/lib/warehouse/goods";
+import { dayKinds, ledger, lineDiff, lineFields, notReceived, parseGoodsCell, transferMoves } from "../src/lib/warehouse/goods";
 import { goodsBlankXlsx, GoodsFileError, parseGoodsBlank, parseGoodsList } from "../src/lib/warehouse/goods-xlsx";
 
 const A = "00000000-0000-4000-8000-000000000001";
@@ -24,6 +24,12 @@ test("ячейка: в пересчёте пусто и ноль — разно�
   assert.deepEqual(parseGoodsCell("moves", "1 200"), { text: "1200", value: 1200 });
   assert.equal(parseGoodsCell("moves", "-5"), undefined);
   assert.equal(parseGoodsCell("count", "1,5"), undefined);
+});
+
+test("с дня списания по заказам СРМ отправки и возвраты не вносят", () => {
+  assert.deepEqual(dayKinds("2026-01-04", "2026-01-05"), ["shipped", "returned", "defect", "scrapped"]);
+  assert.deepEqual(dayKinds("2026-01-05", "2026-01-05"), ["defect", "scrapped"]);
+  assert.deepEqual(dayKinds("2026-01-05", null), ["shipped", "returned", "defect", "scrapped"]);
 });
 
 test("остаток: пересчёт + приход + возвраты − отгрузка − отправка − брак", () => {
@@ -76,6 +82,8 @@ test("свой файл с движением: товар по названию,
   assert.deepEqual(r.cells, [{ goodsId: A, field: "shipped", qty: 15 }, { goodsId: A, field: "returned", qty: 1 }]);
   assert.equal(r.unknown.length, 0);
   await assert.rejects(parseGoodsBlank("moves", "2026-01-05", await book([["Товар", "Отгружено"], ["Капли Образец", -3]]), goods), /строка 2/);
+  // столбец переименован: новое название и старое читаются одинаково
+  for (const head of ["Отправлено", "Отгружено"]) assert.deepEqual((await parseGoodsBlank("moves", "2026-01-05", await book([["Товар", head], ["Капли Образец", 3]]), goods)).cells, [{ goodsId: B, field: "shipped", qty: 3 }]);
   await assert.rejects(parseGoodsBlank("moves", "2026-01-05", await book([["Товар", "Сколько"], ["Капли Образец", 3]]), goods), GoodsFileError);
 });
 

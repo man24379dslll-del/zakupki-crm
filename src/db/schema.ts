@@ -1031,6 +1031,64 @@ export const whTransferLines = pgTable(
 
 /// возврат — посылка от клиента, а не товар по наименованиям: на остаток и выработку не влияет.
 /// Обработан — есть processed_on. Суммы: null — не указана
+/// заказы СРМ, ушедшие с Балашихи: номер, дни и товары. Имена, телефоны и адреса клиентов не хранятся. Обновление — src/lib/services/crm-sync.ts
+export const whCrmOrders = pgTable(
+  "wh_crm_orders",
+  {
+    /// номер заказа в СРМ
+    id: integer("id").primaryKey(),
+    /// день статуса «Отправлен»; пусто — ушёл до начала учёта, известен только возврат
+    sentOn: date("sent_on"),
+    /// день статуса «Вернулся» или отмены уже отправленного
+    returnedOn: date("returned_on"),
+    cancelled: boolean("cancelled").notNull().default(false),
+    /// [[товар СРМ, штук], …]
+    items: jsonb("items").$type<[number, number][]>().notNull(),
+  },
+  (t) => [index("wh_crm_orders_sent_idx").on(t.sentOn), index("wh_crm_orders_returned_idx").on(t.returnedOn)],
+);
+/// товары заказов за день, штук товара СРМ (набор — одна штука). Пересчитывается из wh_crm_orders той же транзакцией: заказов за год сотни тысяч
+export const whCrmDays = pgTable(
+  "wh_crm_days",
+  {
+    date: date("date").notNull(),
+    kind: text("kind").$type<"shipped" | "returned">().notNull(),
+    productId: integer("product_id").notNull(),
+    qty: integer("qty").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.date, t.kind, t.productId] })],
+);
+/// товары и наборы СРМ — из справочника наборов и из заказов
+export const whCrmProducts = pgTable("wh_crm_products", {
+  id: integer("id").primaryKey(),
+  name: text("name").notNull(),
+  /// состав указал человек: загрузка справочника его не меняет
+  manual: boolean("manual").notNull().default(false),
+});
+/// из чего состоит товар СРМ: линейка и сколько упаковок. Нет строк — состав неизвестен
+export const whCrmParts = pgTable(
+  "wh_crm_parts",
+  {
+    productId: integer("product_id").notNull().references(() => whCrmProducts.id),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    qty: integer("qty").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.productId, t.key] }), index("wh_crm_parts_key_idx").on(t.key)],
+);
+/// линейка → товар склада, действует с дня since до следующей записи (новый номер газеты). Без товара — «не вести»
+export const whCrmLinks = pgTable(
+  "wh_crm_links",
+  {
+    key: text("key").notNull(),
+    since: date("since").notNull(),
+    goodsId: uuid("goods_id").references(() => whGoods.id, { onDelete: "cascade" }),
+    /// программа узнала товар сама по названию
+    auto: boolean("auto").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.since] })],
+);
+
 export const whReturns = pgTable(
   "wh_returns",
   {

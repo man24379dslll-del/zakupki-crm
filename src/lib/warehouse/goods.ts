@@ -10,7 +10,7 @@ export type GoodsSheet = "moves" | "count" | "transfer";
 export const MOVES = {
   income: { label: "Приход", good: 1, defect: 0 },
   returned: { label: "Возвраты", good: 1, defect: 0 },
-  shipped: { label: "Отгружено", good: -1, defect: 0 },
+  shipped: { label: "Отправлено", good: -1, defect: 0 },
   sent: { label: "На др. склады", good: -1, defect: 0 },
   defect: { label: "В брак", good: -1, defect: 1 },
   scrapped: { label: "Списан брак", good: 0, defect: -1 },
@@ -20,6 +20,10 @@ export const MOVE_KINDS = Object.keys(MOVES) as MoveKind[];
 
 /** Что вносят в «Движении за день»: приход и отправку на другие склады ведут «Перемещения» */
 export const DAY_KINDS: MoveKind[] = ["shipped", "returned", "defect", "scrapped"];
+
+/** С дня начала списания по заказам СРМ эти столбцы не вносят */
+export const CRM_KINDS: MoveKind[] = ["shipped", "returned"];
+export const dayKinds = (date: string, crmStart: string | null) => (crmStart && date >= crmStart ? DAY_KINDS.filter((k) => !CRM_KINDS.includes(k)) : DAY_KINDS);
 
 export const COUNTS = { qty: "Годный, шт.", defect: "Брак, шт." } as const;
 export type CountField = keyof typeof COUNTS;

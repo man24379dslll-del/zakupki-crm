@@ -129,6 +129,8 @@ export async function parseGoodsBlank(kind: GoodsSheet, tag: string, buf: Buffer
   const fields = fieldsOf(kind);
   const cols = Object.entries(fields).flatMap(([f, label]) => {
     let c = h.heads.findIndex((x) => x && normKey(x) === normKey(label));
+    // до 28.12.2026 столбец «Отправлено» назывался «Отгружено»: старые бланки и таблицы должны загружаться
+    if (c < 0 && kind === "moves" && f === "shipped") c = h.heads.indexOf("отгружено");
     // в накладных обычно один столбец «Количество»
     if (c < 0 && kind === "transfer" && f === "sent") c = h.heads.findIndex((x) => /^(количество|кол-во)/.test(x));
     return c > 0 ? [[f, c] as const] : [];

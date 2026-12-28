@@ -1,8 +1,8 @@
 import { getCurrentUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
 import { fmtDate } from "@/lib/format";
-import { getTransfer, listGoods, transferNo, transferTitle, turnover } from "@/lib/services/goods";
-import { lineFields, MOVE_KINDS, MOVES } from "@/lib/warehouse/goods";
+import { crmStart, getTransfer, listGoods, transferNo, transferTitle, turnover } from "@/lib/services/goods";
+import { dayKinds, fieldsOf, lineFields, MOVE_KINDS, MOVES } from "@/lib/warehouse/goods";
 import { goodsBlankXlsx } from "@/lib/warehouse/goods-xlsx";
 import { isDate } from "@/lib/warehouse/month";
 import { buildXlsx, xlsxResponse } from "@/lib/xlsx";
@@ -28,7 +28,8 @@ export async function GET(req: Request) {
     const date = get("date");
     if ((blank !== "count" && blank !== "moves") || !isDate(date)) return new Response("Неверная ссылка", { status: 400 });
     const goods = (await listGoods()).filter((g) => g.isActive);
-    return xlsxResponse(await goodsBlankXlsx(blank, date, goods), `${blank === "count" ? "Пересчёт" : "Движение товара"} ${date}.xlsx`);
+    const columns = blank === "moves" ? Object.fromEntries(dayKinds(date, await crmStart()).map((k) => [k, MOVES[k].label])) : fieldsOf(blank);
+    return xlsxResponse(await goodsBlankXlsx(blank, date, goods, undefined, columns), `${blank === "count" ? "Пересчёт" : "Движение товара"} ${date}.xlsx`);
   }
   const { from, to } = period(get("from"), get("to"));
   const rows = filterRows(await turnover(from, to), { q: get("q"), category: get("category"), channel: get("channel"), show: get("show") });

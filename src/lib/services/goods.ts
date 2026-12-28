@@ -2,10 +2,10 @@ import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
 import { logActivity, type Changes } from "@/lib/audit";
-import { addDays, fmtDateTime, today } from "@/lib/format";
+import { addDays, fmtDate, fmtDateTime, today } from "@/lib/format";
 import { UserError } from "@/lib/forms";
 import { normKey } from "@/lib/normalize";
-import { COUNT_FIELDS, LINE_FIELDS, MOVE_KINDS, MOVES, fieldsOf, lineDiff, lineFields, notReceived, parseGoodsCell, type CountField, type GoodsSheet, type LineField, type Move, type MoveKind } from "@/lib/warehouse/goods";
+import { COUNT_FIELDS, CRM_KINDS, LINE_FIELDS, MOVE_KINDS, MOVES, fieldsOf, lineDiff, lineFields, notReceived, parseGoodsCell, type CountField, type GoodsSheet, type LineField, type Move, type MoveKind } from "@/lib/warehouse/goods";
 import { isDate, shortDate } from "@/lib/warehouse/month";
 import type { Cell, SaveResult } from "./warehouse";
 
@@ -26,12 +26,21 @@ export interface Balance {
 
 const sign = (f: "good" | "defect") => sql.raw(`CASE m.kind ${MOVE_KINDS.map((k) => `WHEN '${k}' THEN ${MOVES[k][f]}`).join(" ")} ELSE 0 END`);
 
-/** Всё движение: внесённое за день и перемещения. Правило для перемещений — то же, что в transferMoves() */
+/** День, с которого «Отправлено» и «Возвраты» берутся из заказов СРМ (src/lib/services/crm-sync.ts); null — вносят вручную */
+export const CRM_START = "whCrmStart";
+export async function crmStart(tx: Q = db): Promise<string | null> {
+  const [r] = await tx.select().from(schema.settings).where(eq(schema.settings.key, CRM_START));
+  return typeof r?.value === "string" ? r.value : null;
+}
+
+/** Всё движение: внесённое за день, перемещения и заказы СРМ с дня начала. Правило для перемещений — то же, что в transferMoves() */
 const ALL_MOVES = sql.raw(`(
   SELECT goods_id, date, kind, qty FROM wh_goods_moves
   UNION ALL SELECT l.goods_id, t.sent_on, 'sent', l.sent FROM wh_transfer_lines l JOIN wh_transfers t ON t.id = l.transfer_id WHERE t.deleted_at IS NULL AND t.direction = 'out' AND l.sent > 0
   UNION ALL SELECT l.goods_id, t.received_on, 'income', l.received FROM wh_transfer_lines l JOIN wh_transfers t ON t.id = l.transfer_id WHERE t.deleted_at IS NULL AND t.direction = 'in' AND t.received_on IS NOT NULL AND l.received > 0
   UNION ALL SELECT l.goods_id, t.received_on, 'defect', l.defect FROM wh_transfer_lines l JOIN wh_transfers t ON t.id = l.transfer_id WHERE t.deleted_at IS NULL AND t.direction = 'in' AND t.received_on IS NOT NULL AND l.defect > 0
+  UNION ALL SELECT k.goods_id, d.date, d.kind, d.qty * p.qty FROM wh_crm_days d JOIN settings s ON s.key = '${CRM_START}' AND d.date >= (s.value #>> '{}')::date JOIN wh_crm_parts p ON p.product_id = d.product_id
+    JOIN wh_crm_links k ON k.key = p.key AND k.goods_id IS NOT NULL AND k.since = (SELECT MAX(x.since) FROM wh_crm_links x WHERE x.key = p.key AND x.since <= d.date)
 )`);
 
 /** Остаток на конец дня: последний пересчёт плюс движение после него. То же правило — в ledger() */
@@ -141,6 +150,8 @@ export async function saveGoodsCells(tx: Tx, kind: "moves" | "count", date: stri
   if (!todo.length) return { saved: 0 };
 
   if (kind === "moves") {
+    const start = await crmStart(tx);
+    if (start && date >= start && todo.some((x) => (CRM_KINDS as string[]).includes(x.field))) throw new UserError(`С ${fmtDate(start)} «${MOVES.shipped.label}» и «${MOVES.returned.label}» программа берёт из заказов СРМ. Очистите эти столбцы: вручную их больше не вносят`);
     const t = schema.whGoodsMoves;
     for (const k of MOVE_KINDS) {
       const gone = todo.filter((x) => x.field === k && x.value === null).map((x) => x.goodsId);
@@ -175,8 +186,8 @@ export async function addGoods(tx: Tx, list: { name: string; category?: string |
   return fresh.length ? tx.insert(schema.whGoods).values(fresh).returning() : [];
 }
 
-/** По товару уже что-то внесено: движение, пересчёт или перемещение (в том числе отменённое) */
-const USED = sql.raw(`(EXISTS (SELECT 1 FROM wh_goods_moves x WHERE x.goods_id = g.id) OR EXISTS (SELECT 1 FROM wh_goods_counts x WHERE x.goods_id = g.id) OR EXISTS (SELECT 1 FROM wh_transfer_lines x WHERE x.goods_id = g.id))`);
+/** По товару уже что-то внесено: движение, пересчёт, перемещение (в том числе отменённое) или связь с заказами СРМ */
+const USED = sql.raw(`(EXISTS (SELECT 1 FROM wh_goods_moves x WHERE x.goods_id = g.id) OR EXISTS (SELECT 1 FROM wh_goods_counts x WHERE x.goods_id = g.id) OR EXISTS (SELECT 1 FROM wh_transfer_lines x WHERE x.goods_id = g.id) OR EXISTS (SELECT 1 FROM wh_crm_links x WHERE x.goods_id = g.id AND (NOT x.auto OR EXISTS (SELECT 1 FROM settings s WHERE s.key = '${CRM_START}'))))`);
 
 export interface GoodsImport {
   id: string;

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { addDays, fmtDate, today } from "@/lib/format";
-import { listGoods, loadGoodsSheet, transferNo, type Transfer, type TransferLine } from "@/lib/services/goods";
-import { fieldsOf, lineDiff, MOVES } from "@/lib/warehouse/goods";
+import { crmStart, listGoods, loadGoodsSheet, transferNo, type Transfer, type TransferLine } from "@/lib/services/goods";
+import { dayKinds, fieldsOf, lineDiff, MOVES } from "@/lib/warehouse/goods";
 import { isDate, monthOf, weekday } from "@/lib/warehouse/month";
 import { Badge, btnClass, Card, Empty, inputClass } from "@/components/ui";
 import { ActionForm, SubmitButton } from "@/components/client";
@@ -53,13 +53,13 @@ export const TransferLink = ({ t }: { t: Transfer }) => <Link href={`/warehouse/
 
 /** Таблица ввода за день и загрузка того же из Excel */
 export async function DaySheet({ kind, date, info }: { kind: "moves" | "count"; date: string; info?: { label: string; values: Record<string, string> } }) {
-  const [all, values] = await Promise.all([listGoods(), loadGoodsSheet(kind, date)]);
+  const [all, values, start] = await Promise.all([listGoods(), loadGoodsSheet(kind, date), crmStart()]);
   const filled = new Set(Object.keys(values).map((k) => k.slice(0, 36)));
   const goods = all.filter((g) => g.isActive || filled.has(g.id));
   if (!goods.length) return <Card pad={false}><NoGoods /></Card>;
   // приход и отправку, внесённые до появления «Перемещений», показываем, чтобы их можно было исправить
   const old = kind === "moves" ? (["income", "sent"] as const).filter((k) => Object.keys(values).some((v) => v.endsWith(`|${k}`))).map((k) => [k, MOVES[k].label]) : [];
-  const cols = [...old, ...Object.entries(fieldsOf(kind))].map(([f, label]) => ({ key: `${date}|${f}`, label }));
+  const cols = [...old, ...(kind === "moves" ? dayKinds(date, start).map((k) => [k, MOVES[k].label]) : Object.entries(fieldsOf(kind)))].map(([f, label]) => ({ key: `${date}|${f}`, label }));
   return (
     <>
       <Card pad={false} className="mb-4">
