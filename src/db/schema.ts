@@ -705,6 +705,8 @@ export const stockRows = pgTable(
     returns: qty("returns").notNull().default("0"),
     returnsForecast: qty("returns_forecast").notNull().default("0"),
     avgDaily: priceCol("avg_daily").notNull().default("0"),
+    /** расход за 14 дней — по нему делится нехватка на РЦ; пусто у снимков, сделанных раньше */
+    avgLong: priceCol("avg_long"),
   },
   (t) => [primaryKey({ columns: [t.snapshotId, t.warehouseId, t.productId] })],
 );

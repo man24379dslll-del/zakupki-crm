@@ -1,0 +1,1 @@
+ALTER TABLE "stock_rows" ADD COLUMN "avg_long" numeric(16, 4);

@@ -113,7 +113,7 @@ export async function ingestReport(report: StockReport, meta: { userId: string |
         const warehouseId = wId.get(normKey(w.name))!;
         const productId = pId.get(normKey(i.name))!;
         rows.set(`${warehouseId}|${productId}`, {
-          snapshotId: snap.id, warehouseId, productId, qty: String(i.qty), inTransit: String(i.inTransit), avgDaily: i.avgDaily.toFixed(4),
+          snapshotId: snap.id, warehouseId, productId, qty: String(i.qty), inTransit: String(i.inTransit), avgDaily: i.avgDaily.toFixed(4), avgLong: (i.avgLong ?? 0).toFixed(4),
         });
       }
     const list = [...rows.values()];
@@ -211,7 +211,7 @@ export interface SnapshotInfo {
   /** данные на конец этого дня (прошлая дата); null — текущие */
   at: string | null;
 }
-type RawRow = { warehouseId: string; productId: string; qty: number; inTransit: number; avgDaily: number };
+type RawRow = { warehouseId: string; productId: string; qty: number; inTransit: number; avgDaily: number; avgLong?: number | null };
 
 /** Склады, товары и нормы — общие для текущих данных, прошлой даты и периода */
 const loadRefs = cache(async () => {
@@ -270,7 +270,7 @@ export const loadStock = cache(async () => {
   }
   if (!snapshot) return null;
   const [refs, raw] = await Promise.all([loadRefs(), db.select().from(schema.stockRows).where(eq(schema.stockRows.snapshotId, snapshot.id))]);
-  return assemble({ ...snapshot, at: null }, refs, raw.map((r) => ({ warehouseId: r.warehouseId, productId: r.productId, qty: Number(r.qty), inTransit: Number(r.inTransit), avgDaily: Number(r.avgDaily) })));
+  return assemble({ ...snapshot, at: null }, refs, raw.map((r) => ({ warehouseId: r.warehouseId, productId: r.productId, qty: Number(r.qty), inTransit: Number(r.inTransit), avgDaily: Number(r.avgDaily), avgLong: n(r.avgLong) })));
 });
 export type StockData = ReturnType<typeof assemble>;
 

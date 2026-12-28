@@ -11,6 +11,8 @@ export const DEFAULT_API_URL = "https://reports5.apifito.net/api/private/mcp_sto
 const ORDER_TYPE = "complect";
 export const SALE_TYPES = [ORDER_TYPE, "sales"];
 export const RETURN_TYPES = ["return"];
+/** нехватка на РЦ делится по расходу за столько дней (решение заказчика): в 3 дня попадают выходные, и доли скачут */
+export const LONG_DAYS = 14;
 /** через этот склад товар только едет: заводится с пометкой «не учитывать», в заявки не входит, виден только в таблице */
 export const isTransitStore = (name: string) => /транзит/i.test(name);
 
@@ -27,6 +29,8 @@ export interface StockItem {
   qty: number;
   inTransit: number;
   avgDaily: number;
+  /** расход за LONG_DAYS дней: по нему делится нехватка на РЦ */
+  avgLong?: number;
 }
 
 export interface ApiBalance {
@@ -90,7 +94,7 @@ export function buildBuyout(packed: ApiOrderMove[], returned: ApiOrderMove[]): B
   return (store, product) => Math.min(1, (share(stores.get(normKey(store))) * share(products.get(normKey(product)))) / total);
 }
 
-export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], moves: ApiMove[], days: number, buyout: Buyout): StockReport {
+export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], moves: ApiMove[], days: number, buyout: Buyout, long?: ApiMove[]): StockReport {
   const stores = new Map<string, { name: string; items: Map<string, StockItem> }>();
   const item = (store: string, product: string) => {
     const s = stores.get(normKey(store)) ?? stores.set(normKey(store), { name: store.trim(), items: new Map() }).get(normKey(store))!;
@@ -116,14 +120,18 @@ export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], move
       const i = item(t.name_store_to, p.name_product_stock);
       if (i) i.inTransit += Number(p.quantity) || 0;
     }
-  const sold = new Map<StockItem, number>();
-  for (const m of moves) {
-    if (!SALE_TYPES.includes(m.id_type_doc)) continue;
-    const i = item(m.name_store, m.name_product_stock);
-    const share = m.id_type_doc === ORDER_TYPE ? buyout(m.name_store, m.name_product_stock) : 1;
-    if (i) sold.set(i, (sold.get(i) ?? 0) + share * (Number(m.outcome) || 0));
-  }
-  for (const [i, q] of sold) i.avgDaily = q / days;
+  const sold = (list: ApiMove[]) => {
+    const sum = new Map<StockItem, number>();
+    for (const m of list) {
+      if (!SALE_TYPES.includes(m.id_type_doc)) continue;
+      const i = item(m.name_store, m.name_product_stock);
+      const share = m.id_type_doc === ORDER_TYPE ? buyout(m.name_store, m.name_product_stock) : 1;
+      if (i) sum.set(i, (sum.get(i) ?? 0) + share * (Number(m.outcome) || 0));
+    }
+    return sum;
+  };
+  for (const [i, q] of sold(moves)) i.avgDaily = q / days;
+  if (long) for (const [i, q] of sold(long)) i.avgLong = q / LONG_DAYS;
   return {
     salesDays: days,
     warehouses: [...stores.values()].map((s) => ({
@@ -229,16 +237,17 @@ export async function fetchBuyout(cfg: Cfg, last: string): Promise<Buyout> {
 
 /** Остатки сейчас, товар в пути и расход за последние days полных дней (до вчера включительно) */
 export async function fetchStock(cfg: Cfg, days: number, today: string, buyout: Promise<Buyout>): Promise<StockReport> {
-  const [balance, transfers, moves, share, cards] = await Promise.all([
+  const [balance, transfers, moves, long, share, cards] = await Promise.all([
     callAll<ApiBalance>("stock_balance", { group_by: "store_product" }, cfg),
     callAll<ApiTransfer>("stock_transfers", { in_transit_only: true, with_products: true }, cfg),
     sales(shiftDate(today, -days), shiftDate(today, -1), cfg),
+    sales(shiftDate(today, -LONG_DAYS), shiftDate(today, -1), cfg),
     buyout,
     // без списка карточек остатки всё равно обновляются
     fetchCards(cfg).catch((): ApiCard[] => []),
   ]);
   if (!balance.length) throw new StockApiError("СРМ не вернула остатков");
-  return { ...buildStock(balance, transfers, moves, days, share), cards: cards.length ? cards : undefined };
+  return { ...buildStock(balance, transfers, moves, days, share, long), cards: cards.length ? cards : undefined };
 }
 
 /** Остатки на конец дня date и расход за days дней по этот день включительно. Товар в пути на прошлую дату СРМ не отдаёт */

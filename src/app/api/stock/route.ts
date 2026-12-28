@@ -23,7 +23,7 @@ export async function GET() {
 
   const summary = {
     name: "Сводная",
-    columns: [name, q("В коробке", "box"), q("Остаток на РЦ", "rc", 16), q("Ожидается приход", "coming", 19), q("Нужно всего", "need"), q("К отправке всего", "ship", 18), q("Останется на РЦ", "left", 18), ...ships.map((s) => q(title(s), s.warehouseId, 18))],
+    columns: [name, q("В коробке", "box"), q("Остаток на РЦ", "rc", 16), q("Ожидается приход", "coming", 19), q("Нужно всего", "need"), q("К отправке всего", "ship", 18), q("Останется на РЦ", "left", 18), q("Из них оставлено складам", "held", 26), q("Поделено: хватит всем, нед.", "even", 28), ...ships.map((s) => q(title(s), s.warehouseId, 18))],
     rows: totals.map((t) => ({
       name: P.get(t.productId)!.name,
       box: P.get(t.productId)!.boxQty,
@@ -32,6 +32,8 @@ export async function GET() {
       need: t.need,
       ship: t.shipped,
       left: t.rcLeft,
+      held: t.held,
+      even: round1(t.evenWeeks),
       ...Object.fromEntries(ships.map((s) => [s.warehouseId, s.lines.find((l) => l.productId === t.productId)?.ship || null])),
     })),
   };
@@ -47,8 +49,8 @@ export async function GET() {
   };
   const fromHubs = {
     name: "С ХАБов на склады",
-    columns: [{ header: "ХАБ", key: "hub", width: 18 }, { header: "Склад", key: "store", width: 22 }, name, q("Есть сейчас", "stock"), q("Хватит, нед.", "weeks"), q("Нужно, шт.", "need"), q("Отправить, шт.", "ship", 16)],
-    rows: hubShipmentsInOrder(d).flatMap((s) => s.lines.map((l) => ({ hub: s.hub.name, store: s.warehouse.name, name: P.get(l.productId)!.name, stock: l.stock, weeks: round1(l.weeks), need: l.need, ship: l.ship }))),
+    columns: [{ header: "ХАБ", key: "hub", width: 18 }, { header: "Склад", key: "store", width: 22 }, name, q("Есть сейчас", "stock"), q("Хватит, нед.", "weeks"), q("Нужно, шт.", "need"), q("Отправить, шт.", "ship", 16), q("Позже, шт.", "later")],
+    rows: hubShipmentsInOrder(d).flatMap((s) => s.lines.map((l) => ({ hub: s.hub.name, store: s.warehouse.name, name: P.get(l.productId)!.name, stock: l.stock, weeks: round1(l.weeks), need: l.need, ship: l.ship, later: l.later }))),
   };
   // имя листа в Excel: до 31 символа, без \ / * ? : [ ] и без повторов
   const used = new Set(["сводная", "закупка", "с хабов на склады"]);
@@ -57,7 +59,7 @@ export async function GET() {
     let sheet = base;
     for (let i = 2; used.has(sheet.toLowerCase()); i++) sheet = `${base} ${i}`;
     used.add(sheet.toLowerCase());
-    const stores: Col[] = s.warehouse.kind === "HUB" ? [{ header: "Из них складам", key: "stores", width: 60 }] : [];
+    const stores: Col[] = s.warehouse.kind === "HUB" ? [{ header: "Из присланного складам", key: "stores", width: 60 }] : [];
     return {
       name: sheet,
       columns: [name, q("Есть сейчас", "stock"), q("Хватит, нед.", "weeks"), q("Нужно, шт.", "need"), q("Отправить, шт.", "ship", 16), q("В коробке", "box"), q("Коробок", "boxes"), ...stores],
@@ -71,7 +73,7 @@ export async function GET() {
           ship: l.ship,
           box: p.boxQty,
           boxes: p.boxQty ? Math.round((l.ship / p.boxQty) * 100) / 100 : null,
-          stores: l.stores.map((x) => `${W.get(x.warehouseId)?.name} ${x.need}`).join(", "),
+          stores: l.stores.filter((x) => x.later > 0).map((x) => `${W.get(x.warehouseId)?.name} ${x.later}`).join(", "),
         };
       }),
     };

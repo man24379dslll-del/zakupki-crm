@@ -169,6 +169,13 @@
       "when": 1798466160050,
       "tag": "0023_stock_new_goods",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798473440536,
+      "tag": "0024_stock_avg_long",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { allocate, buildPlan, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type CalcProduct, type CalcWarehouse } from "../src/lib/stock/calc";
+import { buildPlan, shareOut, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type CalcProduct, type CalcWarehouse } from "../src/lib/stock/calc";
 import ExcelJS from "exceljs";
 import { byName, guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
 import { boxCount, contactName, invoiceXlsx, longDate, parseInvoiceTemplate } from "../src/lib/stock/invoice";
@@ -23,14 +23,52 @@ test("норма: меньше 2 недель — довезти до 3, ров�
   assert.deepEqual(pickNorm(N, { min: 4, target: 6 }, { min: 1, target: null }), { min: 1, target: 6 });
 });
 
-test("делёж остатка РЦ: хватает — коробками, не хватает — поровну по потребности и не больше остатка", () => {
-  assert.deepEqual(allocate([3, 25], 100, 10), [10, 30]);
-  assert.deepEqual(allocate([50, 50], 0, 10), [0, 0]);
-  for (const [needs, av, box] of [[[60, 30, 10], 50, 10], [[7, 5, 3], 11, null], [[100, 80], 95, 30], [[5, 5], 7, 10]] as [number[], number, number | null][]) {
-    const r = allocate(needs, av, box);
-    assert.equal(r.reduce((a, x) => a + x, 0), av, JSON.stringify(r));
-    assert.ok(r.every((x) => x >= 0));
+const cl = (need: number, have: number, rate = 1, target = 3) => ({ need, pool: 0, members: [{ have, rate, target }] });
+
+test("делёж остатка РЦ: хватает всем — целыми коробками, лишнее в коробке — только из свободного товара", () => {
+  assert.deepEqual(shareOut([cl(3, 18), cl(21, 0)], 100, 10), { ship: [10, 30], held: 0, weeks: null });
+  assert.deepEqual(shareOut([cl(3, 18), cl(21, 0)], 24, 10), { ship: [3, 21], held: 0, weeks: null }, "свободного нет — ровно сколько нужно");
+  // третьему пока хватает (16 дней), но до нормы ему нужно 5: коробка первого не должна забрать его долю
+  assert.deepEqual(shareOut([cl(3, 18), cl(0, 16)], 12, 10), { ship: [3, 0], held: 5, weeks: null });
+  assert.deepEqual(shareOut([cl(50, 0)], 0, 10), { ship: [0], held: 0, weeks: null });
+});
+
+test("делёж нехватки: одна коробка не уходит одному складу, всем — на одинаковый срок", () => {
+  const r = shareOut([cl(20, 1), cl(13, 8), cl(9, 12)], 27, 54);
+  assert.deepEqual(r, { ship: [15, 8, 4], held: 0, weeks: r.weeks }, "у всех становится по 16 шт. при расходе 1 в день");
+  assert.ok(Math.abs(r.weeks! - 16 / 7) < 1e-6);
+  // первым — тот, у кого закончится раньше, а не тот, кто просит больше
+  assert.deepEqual(shareOut([cl(21, 0), cl(100, 110, 10)], 7, null).ship, [7, 0]);
+  // кому пока хватает — его доля остаётся на РЦ
+  const h = shareOut([cl(21, 0), cl(0, 15)], 15, 10);
+  assert.equal(h.ship[0] + h.held, 15);
+  assert.equal(h.ship[1], 0);
+  for (const [claims, av] of [[[cl(5, 16), cl(5, 16)], 7], [[cl(1, 20), cl(1, 20), cl(1, 20)], 1], [[cl(40, 2, 2), cl(0, 30, 2), cl(17, 4)], 33]] as [ReturnType<typeof cl>[], number][]) {
+    const x = shareOut(claims, av, 10);
+    assert.equal(x.ship.reduce((a, b) => a + b, 0) + x.held, av, "роздано и придержано ровно столько, сколько есть");
+    assert.ok(x.ship.every((s, i) => s >= 0 && s <= claims[i].need));
   }
+});
+
+test("доли при нехватке — по расходу за 14 дней, ХАБ делит присланное со своими складами", () => {
+  const W = [wh("rc", "RC"), wh("hub", "HUB"), wh("a", "STORE", "hub"), wh("b", "STORE", "hub"), wh("d", "STORE"), wh("e", "STORE")];
+  // d и e просят поровну, но за 14 дней у d расход втрое больше
+  let p = buildPlan([row("rc", 20, 0), { ...row("d", 0, 1), avgLong: 3 }, { ...row("e", 0, 1), avgLong: 1 }], W, [pr(10)], DEFAULT_NORMS);
+  const got = (id: string) => p.shipments.find((s) => s.warehouseId === id)?.lines[0].ship ?? 0;
+  assert.deepEqual([got("d"), got("e")], [15, 5]);
+  assert.equal(p.products[0].rcLeft, 0);
+  // ХАБ пуст, его складам a и b и ему самому нужно по 21, прислали 30 — каждому по 10
+  p = buildPlan([row("rc", 30, 0), row("hub", 0, 1), row("a", 0, 1), row("b", 0, 1)], W, [pr(30)], DEFAULT_NORMS);
+  const l = p.shipments[0].lines[0];
+  assert.deepEqual([l.need, l.ship, l.stores], [63, 30, [{ warehouseId: "a", need: 21, later: 10 }, { warehouseId: "b", need: 21, later: 10 }]]);
+  assert.deepEqual(p.fromHubs.map((s) => [s.lines[0].ship, s.lines[0].later]), [[0, 10], [0, 10]]);
+  // на РЦ пусто: ХАБ делит то, что есть у него, и оставляет себе
+  p = buildPlan([row("rc", 0, 0), row("hub", 20, 1), row("a", 0, 1)], W, [pr()], DEFAULT_NORMS);
+  assert.deepEqual([p.fromHubs[0].lines[0].ship, p.fromHubs[0].lines[0].later], [10, 0]);
+  assert.equal(p.products[0].evenWeeks, null);
+  // складу b пока хватает: в заявке его нет, но доля придержана на РЦ
+  p = buildPlan([row("rc", 10, 0), row("d", 7, 1), row("e", 15, 1)], W, [pr(10)], DEFAULT_NORMS);
+  assert.deepEqual([got("d"), got("e"), p.products[0].held, p.products[0].rcLeft], [9, 0, 1, 1]);
 });
 
 test("ХАБ просит за себя и за свои склады, сначала раздаёт свой запас", () => {
@@ -45,7 +83,7 @@ test("ХАБ просит за себя и за свои склады, снач�
   assert.equal(hub.need, 22);
   assert.equal(hub.ship, 30, "целыми коробками");
   assert.equal(p.fromHubs[0].lines[0].ship, 20, "сейчас — только то, что есть на ХАБе");
-  assert.deepEqual(hub.stores, [{ warehouseId: "a", need: 21 }]);
+  assert.deepEqual(hub.stores, [{ warehouseId: "a", need: 21, later: 1 }]);
   assert.equal(p.shipments.find((s) => s.warehouseId === "d")!.lines[0].need, 14, "склад без ХАБа — напрямую с РЦ");
   assert.equal(p.products[0].rcLeft, 1000 - 30 - 20);
 });
@@ -94,6 +132,9 @@ test("данные из СРМ: остаток, в пути — получате
   const k = r.warehouses[1].items;
   assert.deepEqual(k.find((i) => i.name === "Адмирал"), { name: "Адмирал", qty: 15, inTransit: 90, avgDaily: 5 }, "(30 × 0,6 + 2) ÷ 4: свежий возврат уже учтён долей, списание — не продажа");
   assert.deepEqual(k.find((i) => i.name === "Лимозор"), { name: "Лимозор", qty: 0, inTransit: 54, avgDaily: 0 });
+  const store = "(FG)Склад фасовки Калуга";
+  const two = buildStock([{ name_store: store, name_product_stock: "Адмирал", balance: 1 }], [], [], 3, () => 0.5, [{ name_store: store, name_product_stock: "Адмирал", id_type_doc: "complect", income: 0, outcome: 56 }]);
+  assert.deepEqual(two.warehouses[0].items[0], { name: "Адмирал", qty: 1, inTransit: 0, avgDaily: 0, avgLong: 2 }, "расход за 14 дней считается отдельно и тоже по выкупу");
 });
 
 test("доля выкупа: собрано и не вернулось по тому же заказу, склад × товар, мало заказов — ближе к общей", () => {

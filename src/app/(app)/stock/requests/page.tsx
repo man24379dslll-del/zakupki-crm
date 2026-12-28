@@ -107,6 +107,7 @@ function Ship({ d, ships, to, made }: { d: StockData; ships: ReturnType<typeof s
           </Link>
         </p>
       )}
+      {!one && <Scarce d={d} />}
       {!list.length && (
         <Card>
           <Empty>{one ? `Для «${one.name}» заявка не нужна: товара хватает по норме.` : "Заявок нет: на всех складах товара хватает по норме."}</Empty>
@@ -135,7 +136,7 @@ function Ship({ d, ships, to, made }: { d: StockData; ships: ReturnType<typeof s
                     <Th right>Хватит на</Th>
                     <Th right>Нужно</Th>
                     <Th right>Отправить</Th>
-                    {isHub && <Th>Из них складам</Th>}
+                    {isHub && <Th>Из присланного складам</Th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -158,7 +159,7 @@ function Ship({ d, ships, to, made }: { d: StockData; ships: ReturnType<typeof s
                           <div className="text-xs text-slate-500">{boxes(l.ship, p.boxQty)}</div>
                           {l.ship < l.need && <div className="text-xs text-amber-700">не хватает {fmtQty(l.need - l.ship)}</div>}
                         </Td>
-                        {isHub && <Td className="text-xs text-slate-600">{l.stores.map((x) => `${W.get(x.warehouseId)?.name} ${fmtQty(x.need)}`).join(", ") || "—"}</Td>}
+                        {isHub && <Td className="text-xs text-slate-600">{l.stores.filter((x) => x.later > 0).map((x) => `${W.get(x.warehouseId)?.name} ${fmtQty(x.later)}`).join(", ") || "—"}</Td>}
                       </tr>
                     );
                   })}
@@ -172,6 +173,57 @@ function Ship({ d, ships, to, made }: { d: StockData; ships: ReturnType<typeof s
   );
 }
 
+/** Товары, которых на РЦ не хватает на всех: как поделили и сколько придержали для остальных */
+function Scarce({ d }: { d: StockData }) {
+  const P = new Map(d.products.map((p) => [p.id, p]));
+  const list = d.plan.products.filter((t) => t.need > 0 && (t.evenWeeks !== null || t.shipped < t.need)).sort((a, b) => P.get(a.productId)!.name.localeCompare(P.get(b.productId)!.name, "ru"));
+  if (!list.length) return null;
+  return (
+    <details className="mb-3 rounded-xl border border-amber-200 bg-amber-50 shadow-sm">
+      <summary className="cursor-pointer px-4 py-3 text-sm text-amber-900">
+        <b>На РЦ мало товара: {list.length} наим.</b> Поделено между всеми складами, где товар продаётся
+      </summary>
+      <div className="rounded-b-xl bg-white">
+        <Table>
+          <thead>
+            <tr>
+              <Th>Товар</Th>
+              <Th right>На РЦ</Th>
+              <Th right>Просят</Th>
+              <Th right>Отправить</Th>
+              <Th right>Оставлено для других складов</Th>
+              <Th right>Хватит всем на</Th>
+              <Th right>Ожидается на РЦ</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((t) => (
+              <tr key={t.productId}>
+                <Td>
+                  <Link href={`/stock/p/${t.productId}`} className="text-brand-700 hover:underline">
+                    {P.get(t.productId)!.name}
+                  </Link>
+                </Td>
+                <Td right>{fmtQty(t.rcStock)}</Td>
+                <Td right>{fmtQty(t.need)}</Td>
+                <Td right>
+                  <b className="text-slate-900">{fmtQty(t.shipped)}</b>
+                </Td>
+                <Td right>{t.held ? fmtQty(t.held) : "—"}</Td>
+                <Td right>{t.evenWeeks === null ? "—" : `${wk(t.evenWeeks)} нед.`}</Td>
+                <Td right>{t.ordered + t.rcIncoming ? fmtQty(t.ordered + t.rcIncoming) : "—"}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+        <p className="px-4 py-3 text-xs text-slate-500">
+          Первыми получают склады, где товар закончится раньше. Доли считаются по расходу за 14 дней, поштучно. Ожидаемый товар в делёж не входит.
+        </p>
+      </div>
+    </details>
+  );
+}
+
 function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<typeof hubShipmentsInOrder>; to: string; made: Made }) {
   const P = new Map(d.products.map((p) => [p.id, p]));
   const one = to ? d.warehouses.find((w) => w.id === to) : undefined;
@@ -179,7 +231,7 @@ function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<t
   return (
     <>
       <p className="mb-3 text-sm text-slate-600">
-        Что ХАБы отправляют своим складам. «Отправить» — то, что уже есть на ХАБе; чего не хватает, программа просит с РЦ. <NormsLink />
+        Что ХАБы отправляют своим складам. «Отправить» — то, что уже есть на ХАБе, «Позже» — сколько отдать, когда товар придёт на ХАБ. <NormsLink />
       </p>
       {one && (
         <p className="mb-3 text-sm">
@@ -196,7 +248,7 @@ function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<t
       )}
       <div className="space-y-2">
         {list.map((s) => {
-          const short = s.lines.filter((l) => l.ship < l.need).length;
+          const short = s.lines.filter((l) => l.ship + l.later < l.need).length;
           return (
             <details key={s.warehouseId} open={!!one} className="rounded-xl border border-slate-200 bg-white shadow-sm">
               <summary className="cursor-pointer px-4 py-3 text-sm">
@@ -207,7 +259,7 @@ function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<t
                 <span className="mr-4 text-slate-600">
                   отправить <b className="text-slate-900">{fmtQty(s.lines.reduce((a, l) => a + l.ship, 0))}</b> шт.
                 </span>
-                {short > 0 && <span className="text-amber-700">на ХАБе не хватает {short} тов.</span>}
+                {short > 0 && <span className="text-amber-700">не хватает {short} тов.</span>}
                 <InvoiceLinks made={made} from="hub" id={s.warehouseId} qty={s.lines.reduce((a, l) => a + l.ship, 0)} />
               </summary>
               <Table>
@@ -218,6 +270,7 @@ function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<t
                     <Th right>Хватит на</Th>
                     <Th right>Нужно</Th>
                     <Th right>Отправить</Th>
+                    <Th right>Позже</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -237,8 +290,9 @@ function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<t
                         <Td right>{fmtQty(l.need)}</Td>
                         <Td right>
                           <b className="text-slate-900">{fmtQty(l.ship)}</b>
-                          {l.ship < l.need && <div className="text-xs text-amber-700">не хватает {fmtQty(l.need - l.ship)}</div>}
+                          {l.ship + l.later < l.need && <div className="text-xs text-amber-700">не хватает {fmtQty(l.need - l.ship - l.later)}</div>}
                         </Td>
+                        <Td right>{l.later ? fmtQty(l.later) : "—"}</Td>
                       </tr>
                     );
                   })}
