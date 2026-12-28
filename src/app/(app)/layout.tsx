@@ -62,10 +62,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const whItems: NavItem[] = [];
   if (can(u, PERMS.whGoods))
     whItems.push(
-      { href: "/warehouse/goods", label: "Остатки товара", icon: "boxes" },
-      { href: "/warehouse/goods/moves", label: "Движение за день", icon: "send" },
-      { href: "/warehouse/goods/crm", label: "Отправки из СРМ", icon: "cart" },
-      { href: "/warehouse/goods/need", label: "Расход и запас", icon: "chart" },
+      { href: "/warehouse/goods", label: "Остатки", icon: "boxes" },
       { href: "/warehouse/goods/transfers", label: "Перемещения", icon: "truck" },
       { href: "/warehouse/goods/count", label: "Пересчёт", icon: "count" },
       { href: "/warehouse/goods/list", label: "Список товаров", icon: "box" },

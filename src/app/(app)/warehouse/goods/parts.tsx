@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { addDays, fmtDate, today } from "@/lib/format";
+import { crmStatus, crmUnknown, kitsLoaded } from "@/lib/services/crm-sync";
 import { crmStart, listGoods, loadGoodsSheet, transferNo, type Transfer, type TransferLine } from "@/lib/services/goods";
 import { dayKinds, fieldsOf, lineDiff, MOVES } from "@/lib/warehouse/goods";
 import { isDate, monthOf, weekday } from "@/lib/warehouse/month";
-import { Badge, btnClass, Card, Empty, inputClass } from "@/components/ui";
+import { Alert, Badge, btnClass, Card, Empty, inputClass } from "@/components/ui";
 import { ActionForm, SubmitButton } from "@/components/client";
 import { qp, type SP } from "@/components/list";
 import { DayPicker } from "../output/day-picker";
@@ -24,6 +25,22 @@ export const NoGoods = () => (
     .
   </Empty>
 );
+
+/** Что мешает считать отправки: видно, только когда есть что исправить */
+export async function CrmProblems({ running }: { running?: boolean }) {
+  const [st, un, kits] = await Promise.all([crmStatus(), crmUnknown(), kitsLoaded()]);
+  const unknown = un.lines.length + un.products.length;
+  const link = (text: string) => <Link href="/warehouse/goods/crm/links" className="font-medium underline">{text}</Link>;
+  return (
+    <div className="mb-4 space-y-3 empty:hidden">
+      {!st.configured && <Alert tone="red">Подключение к заказам СРМ не настроено: на сервере не задан ключ доступа ORDERS_MCP_TOKEN. Его добавляет администратор.</Alert>}
+      {running && st.running && <Alert tone="blue">Идёт обновление из СРМ. Числа за последние дни ещё могут измениться, откройте страницу заново через минуту.</Alert>}
+      {st.error && !st.running && <Alert tone="red">Последнее обновление из СРМ не удалось: {st.error}. {st.at ? "Показаны прежние данные. " : ""}Программа попробует ещё раз сама.</Alert>}
+      {!kits && <Alert>Не загружен справочник наборов: без него программа не знает, сколько упаковок в наборе. {link("Загрузить")}</Alert>}
+      {kits > 0 && unknown > 0 && <Alert>Товар из СРМ не связан со складом: {unknown}. Его расход не считается, а если не связана часть наборов, расход занижен. {link("Связать")}</Alert>}
+    </div>
+  );
+}
 
 export const dayParam = (sp: SP) => {
   const d = qp(sp, "date");

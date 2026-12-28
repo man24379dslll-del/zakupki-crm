@@ -8,8 +8,9 @@ import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, lineKey, S
 import { cancelledFrom, createdTotals, deliveredOn, OrdersApiError, ordersConfig, returnedOn, returnedTotals, sentOn, statusHistory, type OrdersConfig, type Total } from "@/lib/warehouse/crm-api";
 import type { Kit } from "@/lib/warehouse/kits-xlsx";
 import { isDate } from "@/lib/warehouse/month";
-import { daysLeft, lastDays, level, limits, perDay, readStockDays, trend, WEEK, WINDOW, type StockDays } from "@/lib/warehouse/need";
-import { balancesAt, CRM_START, crmStart, listGoods, lockGoods } from "./goods";
+import { dayLines, ledger } from "@/lib/warehouse/goods";
+import { byUrgency, daysLeft, lastDays, limits, perDay, readStockDays, stockState, trend, WEEK, WINDOW, type StockDays } from "@/lib/warehouse/need";
+import { balancesAt, comingNow, CRM_START, crmStart, goodsHistory, listGoods, lockGoods, turnover } from "./goods";
 
 /**
  * Отправки и возвраты склада Балашихи из заказов СРМ. Раз в час и по кнопке.
@@ -361,30 +362,65 @@ export async function saveStockDays(tx: Tx, d: StockDays, userId: string) {
   await logActivity(tx, { userId, action: "update", entityType: "warehouse", entityId: "stock-days", summary: `Склад: запас держать от ${d.min} до ${d.max} дней`, changes: { "Запас, дней": [`${was.min}–${was.max}`, `${d.min}–${d.max}`] } });
 }
 
-/** Средний расход и пределы запаса по товарам склада. С остатком сравниваем, только когда он ведётся по заказам СРМ */
-export async function goodsNeed() {
+/** Запас: по каждому товару остаток, средний расход за 4 недели и пределы. compare — остатки списываются по заказам, их можно сравнивать с пределами */
+export async function stockView() {
   const now = today();
-  const [s, days, start, goods] = await Promise.all([setting<SyncState>(SYNC), stockDays(), crmStart(), listGoods()]);
+  const [s, days, start, goods, bal, coming] = await Promise.all([setting<SyncState>(SYNC), stockDays(), crmStart(), listGoods(), balancesAt(now), comingNow()]);
   const available = s && (s.history ?? s.first);
   const month = available ? lastDays(now, WINDOW, available) : null;
-  if (!month) return { month, days, compare: false, rows: [], unknown: 0 };
-  const week = month.days >= 2 * WEEK ? lastDays(now, WEEK, month.from) : null;
-  const compare = !!start && start <= now;
-  const [report, bal] = await Promise.all([crmReport(month.from, month.to), compare ? balancesAt(now) : null]);
-  const info = new Map(goods.map((g) => [g.id, g]));
-  const rows = report.rows.flatMap((r) => {
-    const g = r.goodsId ? info.get(r.goodsId) : undefined;
-    if (!g) return [];
-    const avg = perDay(r.days, month);
+  const week = month && month.days >= 2 * WEEK ? lastDays(now, WEEK, month.from) : null;
+  const compare = !!month && !!start && start <= now;
+  const report = month ? (await crmReport(month.from, month.to)).rows : [];
+  const used = new Map(report.flatMap((r) => (r.goodsId ? [[r.goodsId, r.days] as const] : [])));
+  const rows = goods.flatMap((g) => {
+    const b = bal.get(g.id);
+    const list = used.get(g.id) ?? [];
+    const row = { g, good: b?.countedOn || b?.good ? b.good : null, defect: b?.defect ?? 0, coming: coming.get(g.id) ?? 0 };
+    if (!g.isActive && !row.good && !row.defect && !row.coming && !list.length) return [];
+    const avg = month ? perDay(list, month) : { shipped: 0, returned: 0, net: 0 };
     const l = limits(avg.net, days);
-    const w = week && perDay(r.days, week).shipped;
-    const b = bal?.get(g.id);
-    const good = b?.countedOn ? b.good : null;
-    return [{ g, avg, ...l, week: w, trend: w === null ? null : trend(w, avg.shipped), good, left: good === null ? null : daysLeft(good, avg.net), level: good === null ? null : level(good, l) }];
+    const w = week && perDay(list, week).shipped;
+    const known = compare && b?.countedOn ? b.good : null;
+    return [{ ...row, avg, ...l, week: w, trend: w === null ? null : trend(w, avg.shipped), left: known === null ? null : daysLeft(known, avg.net), state: month ? stockState(known, avg.net, l) : null }];
   });
-  return { month, days, compare, rows: rows.sort((a, b) => b.avg.net - a.avg.net), unknown: report.rows.filter((r) => r.state === "none").length };
+  const key = (r: (typeof rows)[number]) => ({ left: r.left, net: r.avg.net, good: r.good });
+  return { month, days, compare, rows: rows.sort((a, b) => byUrgency(key(a), key(b))), uncounted: goods.filter((g) => g.isActive && !bal.get(g.id)?.countedOn).length, active: goods.filter((g) => g.isActive).length };
 }
-export type NeedRow = Awaited<ReturnType<typeof goodsNeed>>["rows"][number];
+export type StockRow = Awaited<ReturnType<typeof stockView>>["rows"][number];
+
+/** Движение за период. До дня начала списания заказы СРМ идут отдельно (crm): остаток они не меняют */
+export async function movement(from: string, to: string) {
+  const [list, s, start] = await Promise.all([turnover(from, to), setting<SyncState>(SYNC), crmStart()]);
+  // раньше первого дня данные приблизительные, они только для среднего расхода
+  const since = s?.first && s.first <= to ? [from, s.first].sort()[1] : null;
+  const report = since ? await crmReport(since, to) : null;
+  const crm = new Map<string, { shipped: number; returned: number }>();
+  for (const r of report?.rows ?? []) {
+    if (!r.goodsId) continue;
+    const own = r.days.filter((d) => !start || d.date < start);
+    crm.set(r.goodsId, { shipped: own.reduce((a, d) => a + d.shipped, 0), returned: own.reduce((a, d) => a + d.returned, 0) });
+  }
+  const all = (k: "shipped" | "returned") => report!.rows.reduce((a, r) => a + r[k], 0);
+  const rows = list.map((r) => ({ ...r, crm: crm.get(r.g.id) ?? { shipped: 0, returned: 0 } }));
+  return {
+    rows: rows.sort((a, b) => b.moves.shipped + b.crm.shipped - a.moves.shipped - a.crm.shipped),
+    orders: report && since ? { since, shipped: all("shipped"), returned: all("returned"), ...{ sentOrders: report.orders.sent, returnedOrders: report.orders.returned } } : null,
+  };
+}
+
+/** Последние дни одного товара — под строкой в «Остатках» */
+export async function goodsRecent(id: string) {
+  const [h, s, start] = await Promise.all([goodsHistory(id), setting<SyncState>(SYNC), crmStart()]);
+  if (!h) return null;
+  const crm = s?.first
+    ? ((
+        await db.execute(sql`SELECT d.date::text AS date, COALESCE(SUM(d.qty * p.qty) FILTER (WHERE d.kind = 'shipped'), 0)::int AS shipped, COALESCE(SUM(d.qty * p.qty) FILTER (WHERE d.kind = 'returned'), 0)::int AS returned
+          FROM wh_crm_days d JOIN wh_crm_parts p ON p.product_id = d.product_id ${LINK_ON} WHERE k.goods_id = ${id} AND d.date >= ${s.first}::date AND (${start}::date IS NULL OR d.date < ${start}::date) GROUP BY 1`)
+      ).rows as { date: string; shipped: number; returned: number }[])
+    : [];
+  const counted = h.counts.filter((c) => c.qty !== null).map((c) => c.date).sort().pop() ?? null;
+  return { lines: dayLines(ledger(h.moves, h.counts), crm), counted, crm: crm.sort((a, b) => b.date.localeCompare(a.date)) };
+}
 
 // ---------- правка ----------
 /** Справочник наборов из Excel. Состав, указанный человеком, не меняется */
@@ -481,7 +517,7 @@ export async function setCrmStart(tx: Tx, day: string | null, userId: string, fo
   if (!first) throw new UserError("Данных из СРМ ещё нет: сначала обновите их");
   if (day < first) throw new UserError(`Данные из СРМ есть только с ${fmtDate(first)}. Выберите этот день или позже`);
   const byHand = (await tx.execute(sql`SELECT date::text AS date, COUNT(*)::int AS n FROM wh_goods_moves WHERE kind IN ('shipped', 'returned') AND date >= ${day}::date GROUP BY 1 ORDER BY 1`)).rows as { date: string; n: number }[];
-  if (byHand.length) throw new UserError(`«Отправлено» и «Возвраты» уже внесены вручную: ${byHand.slice(0, 5).map((d) => fmtDate(d.date)).join(", ")}${byHand.length > 5 ? ` и ещё ${byHand.length - 5} дн.` : ""}. Иначе товар посчитается дважды: очистите их в «Движении за день» или выберите день позже`);
+  if (byHand.length) throw new UserError(`«Отправлено» и «Возвраты» уже внесены вручную: ${byHand.slice(0, 5).map((d) => fmtDate(d.date)).join(", ")}${byHand.length > 5 ? ` и ещё ${byHand.length - 5} дн.` : ""}. Иначе товар посчитается дважды: очистите их в «Внести за день» или выберите день позже`);
   if (!force) {
     const [bal, goods, un] = await Promise.all([balancesAt(addDays(day, -1), tx), listGoods(tx), crmUnknown()]);
     const old = goods.filter((x) => x.isActive && bal.get(x.id)?.countedOn !== addDays(day, -1));

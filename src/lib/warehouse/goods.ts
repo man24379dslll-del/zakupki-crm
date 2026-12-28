@@ -18,7 +18,7 @@ export const MOVES = {
 export type MoveKind = keyof typeof MOVES;
 export const MOVE_KINDS = Object.keys(MOVES) as MoveKind[];
 
-/** Что вносят в «Движении за день»: приход и отправку на другие склады ведут «Перемещения» */
+/** Что вносят во «Внести за день»: приход и отправку на другие склады ведут «Перемещения» */
 export const DAY_KINDS: MoveKind[] = ["shipped", "returned", "defect", "scrapped"];
 
 /** С дня начала списания по заказам СРМ эти столбцы не вносят */
@@ -98,6 +98,27 @@ export function ledger(moves: Move[], counts: Count[]): LedgerDay[] {
       seenDefect = true;
     }
     return { date, moves: day, good, defect, count, goodDiff, defectDiff };
+  });
+}
+
+export interface DayLine {
+  date: string;
+  text: string;
+  /** остаток на конец дня; в этот день остаток не менялся — null */
+  good: number | null;
+}
+/** Последние дни товара словами, новые сверху. crm — заказы СРМ до дня начала списания: их показываем, но остаток они не меняют */
+export function dayLines(days: LedgerDay[], crm: { date: string; shipped: number; returned: number }[], limit = 14): DayLine[] {
+  const num = (n: number) => n.toLocaleString("ru-RU");
+  const dates = [...new Set([...days, ...crm].map((d) => d.date))].sort().reverse().slice(0, limit);
+  return dates.map((date) => {
+    const d = days.find((x) => x.date === date);
+    const c = crm.find((x) => x.date === date);
+    const own = d ? MOVE_KINDS.filter((k) => d.moves[k]).map((k) => `${MOVES[k].label.toLowerCase()} ${num(d.moves[k]!)}`) : [];
+    if (d?.count && d.count.qty !== null) own.push(`пересчёт ${num(d.count.qty)}${d.goodDiff ? ` (${d.goodDiff > 0 ? "+" : ""}${num(d.goodDiff)})` : ""}`);
+    if (d?.count && d.count.defect !== null) own.push(`брак по пересчёту ${num(d.count.defect)}`);
+    const orders = c ? [c.shipped && `отправлено ${num(c.shipped)}`, c.returned && `вернулось ${num(c.returned)}`].filter(Boolean) : [];
+    return { date, text: [own.join(", "), orders.length ? `по заказам СРМ: ${orders.join(", ")}` : ""].filter(Boolean).join("; "), good: d ? d.good : null };
   });
 }
 

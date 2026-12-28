@@ -65,5 +65,15 @@ export function trend(week: number, month: number): "up" | "down" | null {
 
 export type Level = "low" | "ok" | "high";
 export const level = (good: number, l: { low: number; high: number }): Level => (good < l.low ? "low" : good > l.high ? "high" : "ok");
+/** Состояние товара. still — не расходуется: пределов для него нет. Остаток не считали или он ещё не списывается по заказам — null */
+export type StockState = Level | "still";
+export const stockState = (good: number | null, net: number, l: { low: number; high: number }): StockState | null => (net <= 0 ? "still" : good === null ? null : level(good, l));
+/** Что закончится раньше — сверху; дальше — без остатка для сравнения и то, что не расходуется */
+export const byUrgency = (a: Urgency, b: Urgency) => (a.left ?? 1e9) - (b.left ?? 1e9) || b.net - a.net || (b.good ?? 0) - (a.good ?? 0);
+export interface Urgency {
+  left: number | null;
+  net: number;
+  good: number | null;
+}
 /** На сколько дней хватит; расхода нет — null */
 export const daysLeft = (good: number, net: number) => (net > 0 ? Math.max(0, Math.floor(good / net)) : null);

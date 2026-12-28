@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { requirePagePerm } from "@/lib/auth";
 import { PERMS } from "@/lib/permissions";
 import { fmtDate, fmtQty } from "@/lib/format";
+import { goodsRecent } from "@/lib/services/crm-sync";
 import { goodsHistory } from "@/lib/services/goods";
 import { ledger, MOVE_KINDS, MOVES } from "@/lib/warehouse/goods";
 import { weekday } from "@/lib/warehouse/month";
@@ -14,7 +15,7 @@ export const metadata = { title: "Товар на складе" };
 export default async function GoodsCard({ params }: { params: Promise<{ id: string }> }) {
   await requirePagePerm(PERMS.whGoods);
   const { id } = await params;
-  const d = /^[0-9a-f-]{36}$/.test(id) ? await goodsHistory(id) : null;
+  const [d, recent] = /^[0-9a-f-]{36}$/.test(id) ? await Promise.all([goodsHistory(id), goodsRecent(id)]) : [null, null];
   if (!d) notFound();
   const days = ledger(d.moves, d.counts);
   const last = days[days.length - 1];
@@ -22,7 +23,7 @@ export default async function GoodsCard({ params }: { params: Promise<{ id: stri
   const diffText = (n: number | null) => (n ? ` (${n > 0 ? "+" : ""}${fmtQty(n)})` : "");
   return (
     <>
-      <PageHeader back={{ href: "/warehouse/goods", label: "Остатки товара" }} title={<>{d.g.name} <Mark mark={d.g.mark} /></>} subtitle={[d.g.category, d.g.channel].filter(Boolean).join(" · ") || undefined} actions={<Link href={`/warehouse/goods/list?id=${id}`} className={btnClass()}>Изменить</Link>} />
+      <PageHeader back={{ href: "/warehouse/goods", label: "Остатки" }} title={<>{d.g.name} <Mark mark={d.g.mark} /></>} subtitle={[d.g.category, d.g.channel].filter(Boolean).join(" · ") || undefined} actions={<Link href={`/warehouse/goods/list?id=${id}`} className={btnClass()}>Изменить</Link>} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Stat label="Годный, шт." value={fmtQty(last?.good ?? 0)} tone={last && last.good < 0 ? "red" : undefined} />
         <Stat label="Брак, шт." value={fmtQty(last?.defect ?? 0)} />
@@ -49,6 +50,14 @@ export default async function GoodsCard({ params }: { params: Promise<{ id: stri
           </Table>
         ) : <Empty>Движения и пересчётов по этому товару ещё не было</Empty>}
       </Card>
+      {!!recent?.crm.length && (
+        <Card pad={false} title="По заказам СРМ, остаток не меняют" className="mt-4">
+          <Table>
+            <thead><tr><Th>День</Th><Th right>Отправлено</Th><Th right>Вернулось</Th></tr></thead>
+            <tbody>{recent.crm.map((x) => <tr key={x.date}><Td>{fmtDate(x.date)}, {weekday(x.date)}</Td><Td right>{x.shipped ? fmtQty(x.shipped) : "—"}</Td><Td right>{x.returned ? fmtQty(x.returned) : "—"}</Td></tr>)}</tbody>
+          </Table>
+        </Card>
+      )}
     </>
   );
 }

@@ -6,7 +6,7 @@ import { mskHour } from "@/lib/mail-text";
 import { PERMS, type Perm } from "@/lib/permissions";
 import { crmLate, morning, NO_BELL, type BellState, type Notice } from "@/lib/warehouse/notices";
 import { returnState } from "@/lib/warehouse/returns";
-import { crmStatus, crmUnknown, goodsNeed } from "./crm-sync";
+import { crmStatus, crmUnknown, stockView } from "./crm-sync";
 import { listReturns, returnNo } from "./returns";
 
 const KEY = "whBell";
@@ -28,7 +28,7 @@ export async function warehouseBell(now = new Date()) {
   const hour = mskHour(now);
   if (hour < FROM || hour >= TILL) return 0;
   const day = today();
-  const [status, returns, need, unknown] = await Promise.all([crmStatus(), listReturns(), goodsNeed(), crmUnknown()]);
+  const [status, returns, need, unknown] = await Promise.all([crmStatus(), listReturns(), stockView(), crmUnknown()]);
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('wh:bell'))`);
     const [saved] = await tx.select().from(schema.settings).where(eq(schema.settings.key, KEY));
@@ -40,7 +40,7 @@ export async function warehouseBell(now = new Date()) {
       const m = morning(state, {
         day,
         returns: returns.filter((r) => !r.deletedAt && !r.processedOn).map((r) => ({ id: r.id, no: returnNo(r.number), owner: r.owner, receivedOn: r.receivedOn, days: returnState(r, day).days! })),
-        goods: need.rows.flatMap((r) => (r.good === null ? [] : [{ id: r.g.id, name: r.g.name, good: r.good, low: r.low }])),
+        goods: need.rows.flatMap((r) => (r.left === null || r.good === null ? [] : [{ id: r.g.id, name: r.g.name, good: r.good, low: r.low }])),
         unknown: [...unknown.lines.map((l) => ({ key: `l:${l.key}`, name: l.name })), ...unknown.products.map((p) => ({ key: `p:${p.id}`, name: p.name }))],
       });
       state = m.state;

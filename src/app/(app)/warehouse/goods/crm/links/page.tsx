@@ -31,7 +31,7 @@ export default async function CrmLinksPage({ searchParams }: { searchParams: Pro
   const filled = kit ? (kit.parts.length ? kit.parts.map((p) => ({ goodsId: goodsOf(p.key), qty: p.qty })) : hint ? [{ goodsId: goodsOf(lineKey(hint.line)), qty: hint.qty }] : []) : [];
   return (
     <>
-      <PageHeader help="wh-crm-links" back={{ href: "/warehouse/goods/crm", label: "Отправки из СРМ" }} title={<>Связь товаров<TestBadge /></>} subtitle="С какого товара склада списывать то, что продано в СРМ" />
+      <PageHeader help="wh-crm-links" back={{ href: "/warehouse/goods/setup", label: "Настройка" }} title={<>Связь товаров<TestBadge /></>} subtitle="С какого товара склада списывать то, что продано в СРМ" />
 
       {kit && (
         <Card title={`Состав: ${kit.name}`} className="mb-4">

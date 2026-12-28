@@ -8,7 +8,7 @@ import type { SP } from "@/components/list";
 import { TestBadge } from "../../parts";
 import { DayNav, dayParam, DaySheet, TransferLink } from "../parts";
 
-export const metadata = { title: "Движение за день" };
+export const metadata = { title: "Внести за день" };
 
 export default async function MovesPage({ searchParams }: { searchParams: Promise<SP> }) {
   await requirePagePerm(PERMS.whGoods);
@@ -17,7 +17,7 @@ export default async function MovesPage({ searchParams }: { searchParams: Promis
   const auto = !!start && date >= start;
   return (
     <>
-      <PageHeader help="wh-moves" title={<>Движение за день<TestBadge /></>} subtitle={auto ? "Сколько ушло в брак" : "Сколько отправили клиентам, вернулось и ушло в брак"} actions={<DayNav base="/warehouse/goods/moves" date={date} />} />
+      <PageHeader help="wh-moves" back={{ href: "/warehouse/goods", label: "Остатки" }} title={<>Внести за день<TestBadge /></>} subtitle={auto ? "Сколько ушло в брак" : "Сколько отправили клиентам, вернулось и ушло в брак"} actions={<DayNav base="/warehouse/goods/moves" date={date} />} />
       <div className="mb-4">
         <Alert tone="blue">
           {auto && <>«Отправлено» и «Возвраты» за этот день программа берёт <Link href={`/warehouse/goods/crm?from=${date}&to=${date}`} className="font-medium underline">из заказов СРМ</Link>, здесь их не вносят. </>}

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
 import { normKey } from "../src/lib/normalize";
-import { dayKinds, ledger, lineDiff, lineFields, notReceived, parseGoodsCell, transferMoves } from "../src/lib/warehouse/goods";
+import { dayKinds, dayLines, ledger, lineDiff, lineFields, notReceived, parseGoodsCell, transferMoves } from "../src/lib/warehouse/goods";
 import { goodsBlankXlsx, GoodsFileError, parseGoodsBlank, parseGoodsList } from "../src/lib/warehouse/goods-xlsx";
 
 const A = "00000000-0000-4000-8000-000000000001";
@@ -149,4 +149,16 @@ test("настоящая таблица склада", { skip: !real }, async ()
   const { readFileSync } = await import("node:fs");
   const list = await parseGoodsList(readFileSync(real!));
   assert.equal(list.length, 506);
+});
+
+test("последние дни товара: новые сверху, заказы СРМ до начала списания отдельно", () => {
+  const days = ledger([{ date: "2026-12-26", kind: "income", qty: 2000 }, { date: "2026-12-28", kind: "defect", qty: 6 }], [{ date: "2026-12-25", qty: 1000, defect: null }, { date: "2026-12-28", qty: 2990, defect: null }]);
+  const lines = dayLines(days, [{ date: "2026-12-27", shipped: 22, returned: 0 }, { date: "2026-12-28", shipped: 5, returned: 2 }]).map((l) => [l.date.slice(8), l.text.replace(/\s/g, " "), l.good]);
+  assert.deepEqual(lines, [
+    ["28", "в брак 6, пересчёт 2 990 (-4); по заказам СРМ: отправлено 5, вернулось 2", 2990],
+    ["27", "по заказам СРМ: отправлено 22", null],
+    ["26", "приход 2 000", 3000],
+    ["25", "пересчёт 1 000", 1000],
+  ]);
+  assert.equal(dayLines(days, [], 2).length, 2);
 });

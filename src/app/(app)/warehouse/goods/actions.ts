@@ -6,15 +6,16 @@ import { db, schema } from "@/db";
 import { AccessError, getCurrentUser } from "@/lib/auth";
 import { diff, logActivity } from "@/lib/audit";
 import { fdate, fstr, safe, UserError } from "@/lib/forms";
-import { fmtDate, today } from "@/lib/format";
+import { fmtDate, fmtQty, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { can, PERMS } from "@/lib/permissions";
 import { addGoods, changeTransfer, getTransfer, listGoods, listTransfers, lockGoods, openTransfer, receiveTransfer, saveGoodsCells, saveTransferCells, transferNo, transferTitle, undoGoodsImport } from "@/lib/services/goods";
 import type { Cell } from "@/lib/services/warehouse";
+import { goodsRecent } from "@/lib/services/crm-sync";
 import { notifyByPerm } from "@/lib/services/warehouse-notices";
 import { DIRECTION, PARTNERS, type Direction, type GoodsSheet } from "@/lib/warehouse/goods";
 import { GoodsFileError, parseGoodsBlank, parseGoodsList } from "@/lib/warehouse/goods-xlsx";
-import { isDate } from "@/lib/warehouse/month";
+import { isDate, weekday } from "@/lib/warehouse/month";
 import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -176,6 +177,14 @@ export async function saveGoodsAction(_: ActionResult, fd: FormData): Promise<Ac
   });
   refresh();
   return res;
+}
+
+/** Последние дни товара — под его строкой в «Остатках»; null — не нашли или нет доступа */
+export async function goodsDaysAction(id: string): Promise<{ counted: string | null; lines: { day: string; text: string; good: string | null }[] } | null> {
+  const u = await getCurrentUser();
+  if (!u || !can(u, PERMS.whGoods) || typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) return null;
+  const d = await goodsRecent(id);
+  return d && { counted: d.counted && fmtDate(d.counted), lines: d.lines.map((l) => ({ day: `${fmtDate(l.date).slice(0, 5)}, ${weekday(l.date)}`, text: l.text, good: l.good === null ? null : fmtQty(l.good) })) };
 }
 
 // ---------- перемещения ----------

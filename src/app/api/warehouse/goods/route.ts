@@ -1,14 +1,17 @@
 import { getCurrentUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
-import { fmtDate } from "@/lib/format";
-import { crmStart, getTransfer, listGoods, transferNo, transferTitle, turnover } from "@/lib/services/goods";
+import { fmtDate, today } from "@/lib/format";
+import { movement, stockView } from "@/lib/services/crm-sync";
+import { crmStart, getTransfer, listGoods, transferNo, transferTitle } from "@/lib/services/goods";
 import { dayKinds, fieldsOf, lineFields, MOVE_KINDS, MOVES } from "@/lib/warehouse/goods";
 import { goodsBlankXlsx } from "@/lib/warehouse/goods-xlsx";
 import { isDate } from "@/lib/warehouse/month";
 import { buildXlsx, xlsxResponse } from "@/lib/xlsx";
-import { filterRows, period } from "@/app/(app)/warehouse/goods/view";
+import { filterRows, filterStock, period, STATE } from "@/app/(app)/warehouse/goods/view";
 
-/** Остатки товара за период в Excel (как на странице) или пустой бланк: ?blank=count|moves&date=, ?blank=transfer&id= */
+const round = (n: number) => Math.round(n * 10) / 10;
+
+/** «Остатки» в Excel, как на странице: ?tab=stock — запас, иначе движение за период; или пустой бланк: ?blank=count|moves&date=, ?blank=transfer&id= */
 export async function GET(req: Request) {
   const u = await getCurrentUser();
   if (!u) return new Response("Требуется вход", { status: 401 });
@@ -31,8 +34,22 @@ export async function GET(req: Request) {
     const columns = blank === "moves" ? Object.fromEntries(dayKinds(date, await crmStart()).map((k) => [k, MOVES[k].label])) : fieldsOf(blank);
     return xlsxResponse(await goodsBlankXlsx(blank, date, goods, undefined, columns), `${blank === "count" ? "Пересчёт" : "Движение товара"} ${date}.xlsx`);
   }
+  if (get("tab") === "stock") {
+    const d = await stockView();
+    const rows = filterStock(d.rows, { q: get("q"), category: get("category"), show: get("show") });
+    const n = (header: string, key: string, width = 14) => ({ header, key, fmt: "qty" as const, width });
+    const text = (header: string, key: string, width: number) => ({ header, key, width });
+    const buf = await buildXlsx([
+      {
+        name: "Запас",
+        columns: [text("Товар", "name", 58), text("Категория", "category", 20), text("Пометка", "mark", 10), n("Остаток", "good"), n("Брак", "defect"), n("Едет к нам", "coming"), n("Отправляем в день", "shipped", 18), n("Возврат в день", "returned"), n("Расход в день", "net"), n(`Держать от (${d.days.min} дн.)`, "low", 20), n(`до (${d.days.max} дн.)`, "high"), ...(d.compare ? [n("Хватит, дней", "left"), text("Состояние", "state", 16)] : [])],
+        rows: rows.map((r) => ({ ...r.g, good: r.good, defect: r.defect, coming: r.coming, shipped: round(r.avg.shipped), returned: round(r.avg.returned), net: round(r.avg.net), low: r.low, high: r.high, left: r.left, state: r.state && STATE[r.state].label })),
+      },
+    ]);
+    return xlsxResponse(buf, `Запас Балашиха ${today()}.xlsx`);
+  }
   const { from, to } = period(get("from"), get("to"));
-  const rows = filterRows(await turnover(from, to), { q: get("q"), category: get("category"), channel: get("channel"), show: get("show") });
+  const rows = filterRows((await movement(from, to)).rows, { q: get("q"), category: get("category"), channel: get("channel"), show: get("show") });
   const q = (header: string, key: string) => ({ header, key, fmt: "qty" as const, width: 14 });
   const buf = await buildXlsx([
     {
@@ -47,10 +64,12 @@ export async function GET(req: Request) {
         q("Едет к нам", "coming"),
         q("Было на начало", "start"),
         ...MOVE_KINDS.map((k) => q(MOVES[k].label, k)),
+        q("Отправлено по СРМ, остаток не меняет", "crmShipped"),
+        q("Вернулось по СРМ, остаток не меняет", "crmReturned"),
         q("Пересчёт", "adjust"),
         { header: "Считали", key: "counted", fmt: "date", width: 12 },
       ],
-      rows: rows.map((r) => ({ ...r.g, good: r.end.good, bad: r.end.defect, coming: r.coming, start: r.start.good, ...r.moves, adjust: r.adjust, counted: r.end.countedOn })),
+      rows: rows.map((r) => ({ ...r.g, good: r.end.good, bad: r.end.defect, coming: r.coming, start: r.start.good, ...r.moves, crmShipped: r.crm.shipped, crmReturned: r.crm.returned, adjust: r.adjust, counted: r.end.countedOn })),
     },
   ]);
   return xlsxResponse(buf, `Остатки Балашиха ${from}—${to}.xlsx`);

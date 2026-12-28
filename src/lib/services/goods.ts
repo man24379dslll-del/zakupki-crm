@@ -67,16 +67,21 @@ export interface TurnoverRow {
   coming: number;
 }
 
+/** Едет к нам: отправлено, но ещё не принято */
+export async function comingNow(): Promise<Map<string, number>> {
+  const r = await db.execute(sql`SELECT l.goods_id, SUM(l.sent) AS n FROM wh_transfer_lines l JOIN wh_transfers t ON t.id = l.transfer_id WHERE t.deleted_at IS NULL AND t.direction = 'in' AND t.received_on IS NULL AND l.sent > 0 GROUP BY 1`);
+  return new Map((r.rows as { goods_id: string; n: string }[]).map((x) => [x.goods_id, Number(x.n)]));
+}
+
 /** Остатки и движение за период по каждому товару */
 export async function turnover(from: string, to: string): Promise<TurnoverRow[]> {
-  const [goods, start, end, sums, way] = await Promise.all([
+  const [goods, start, end, sums, coming] = await Promise.all([
     listGoods(),
     balancesAt(addDays(from, -1)),
     balancesAt(to),
     db.execute(sql`SELECT goods_id, kind, SUM(qty) AS n FROM ${ALL_MOVES} m WHERE date BETWEEN ${from}::date AND ${to}::date GROUP BY 1, 2`),
-    db.execute(sql`SELECT l.goods_id, SUM(l.sent) AS n FROM wh_transfer_lines l JOIN wh_transfers t ON t.id = l.transfer_id WHERE t.deleted_at IS NULL AND t.direction = 'in' AND t.received_on IS NULL AND l.sent > 0 GROUP BY 1`),
+    comingNow(),
   ]);
-  const coming = new Map((way.rows as { goods_id: string; n: string }[]).map((r) => [r.goods_id, Number(r.n)]));
   const moves = new Map<string, Record<MoveKind, number>>();
   const zero = () => Object.fromEntries(MOVE_KINDS.map((k) => [k, 0])) as Record<MoveKind, number>;
   for (const r of sums.rows as { goods_id: string; kind: MoveKind; n: string }[]) {
