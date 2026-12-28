@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { fmtDateTime } from "@/lib/format";
-import { cn, Empty } from "@/components/ui";
+import { Alert, cn, Empty } from "@/components/ui";
 import type { StockData } from "@/lib/services/stock";
 
 export const wk = (v: number | null) => (v === null ? "—" : v >= 100 ? "100+" : v.toLocaleString("ru-RU", { maximumFractionDigits: 1 }));
@@ -23,6 +24,28 @@ export function reportInfo(d: StockData) {
 }
 
 export const TestBadge = () => <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 align-middle text-xs font-medium text-amber-800">тест</span>;
+
+/** Товар из СРМ, который ещё не подтвердил руководитель */
+export const NewBadge = () => (
+  <span title="Новый товар: ещё не подтверждён, в заявки не входит" className="ml-1.5 rounded-full bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700">
+    новый
+  </span>
+);
+
+export function NewGoodsNote({ d }: { d: StockData }) {
+  const n = d.products.filter((p) => p.isNew).length;
+  if (!n) return null;
+  return (
+    <div className="mb-4">
+      <Alert>
+        Новых товаров из СРМ: {n}. В заявки они попадут после подтверждения руководителем.{" "}
+        <Link href="/stock/new" className="font-medium underline">
+          Открыть
+        </Link>
+      </Alert>
+    </div>
+  );
+}
 
 export const NoReport = () => <Empty>Данных из СРМ пока нет. Откройте «Остатки»: программа заберёт их сама.</Empty>;
 

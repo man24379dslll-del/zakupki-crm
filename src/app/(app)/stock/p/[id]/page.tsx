@@ -50,6 +50,16 @@ export default async function StockProductPage({ params, searchParams }: { param
         subtitle={subtitle}
       />
       <DateBar view={view} base={`/stock/p/${id}`} error={error} />
+      {sp.isNew && (
+        <div className="mb-4">
+          <Alert>
+            Новый товар из СРМ, руководитель его ещё не подтвердил: в заявки не входит.{" "}
+            <Link href="/stock/new" className="font-medium underline">
+              Открыть новые товары
+            </Link>
+          </Alert>
+        </div>
+      )}
       {problem && (
         <div className="mb-4">
           <Alert tone="red">Не удалось получить данные из СРМ: {problem}</Alert>
@@ -123,7 +133,7 @@ export default async function StockProductPage({ params, searchParams }: { param
             />
           </Card>
         )}
-        {refs && (
+        {refs && !sp.isNew && (
           <Card title="Тот же товар в «Закупках»">
             <ActionForm action={linkProductAction} className="space-y-3">
               <input type="hidden" name="id" value={id} />
@@ -154,7 +164,7 @@ export default async function StockProductPage({ params, searchParams }: { param
             </thead>
             <tbody>
               {rows.map((r) => {
-                const need = r.w.kind === "RC" ? 0 : shortage(have(r), r.avgDaily, r.norm);
+                const need = r.w.kind === "RC" || sp.isNew ? 0 : shortage(have(r), r.avgDaily, r.norm);
                 return (
                   <tr key={r.warehouseId} className="hover:bg-slate-50">
                     <Td>

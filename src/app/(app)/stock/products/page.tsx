@@ -7,7 +7,7 @@ import { ActionForm, SubmitButton } from "@/components/client";
 import { Card, Empty, PageHeader, Table, Td, Th } from "@/components/ui";
 import { FilterBar, FSelect, qp, SearchInput, type SP } from "@/components/list";
 import { saveStockProductsAction } from "../actions";
-import { cellClass, NoReport, TestBadge, weeksInput } from "../parts";
+import { cellClass, NewBadge, NoReport, TestBadge, weeksInput } from "../parts";
 
 export const metadata = { title: "Товары и коробки" };
 
@@ -62,6 +62,7 @@ export default async function StockProductsPage({ searchParams }: { searchParams
                       <Link href={`/stock/p/${p.id}`} className="text-brand-700 hover:underline">
                         {p.name}
                       </Link>
+                      {p.isNew && <NewBadge />}
                     </Td>
                     <Td className="text-xs">{p.productId ? <span className="text-emerald-700">связан</span> : <span className="text-slate-400">нет</span>}</Td>
                     <Td right>

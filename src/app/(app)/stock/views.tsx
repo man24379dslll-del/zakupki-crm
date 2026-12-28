@@ -5,6 +5,7 @@ import { shiftDate } from "@/lib/stock/api";
 import { HIDDEN_GROUP, MOVE_LABEL, MOVE_METRICS, type Matrix, type MoveMetric, type Tone } from "@/lib/stock/matrix";
 import { viewQuery, viewTitle, withView, type StockView } from "@/lib/stock/view";
 import { Alert, btnClass, cn, Input, Table, Td, Th } from "@/components/ui";
+import { NewBadge } from "./parts";
 
 /** Выбор: сейчас, на дату или за период. Обычные формы GET — дата остаётся в адресе, страницу можно обновить или переслать ссылкой */
 export function DateBar({ view, base, tab, error }: { view: StockView; base: string; tab?: string; error?: string | null }) {
@@ -169,6 +170,7 @@ export function MatrixView({ m, view, q, metric, excel }: { m: Matrix; view: Sto
                         {r.name}
                       </Link>
                     )}
+                    {r.isNew && <NewBadge />}
                   </td>
                   <td className={cn("border-b border-slate-100 px-2 py-1 text-right font-semibold group-hover:bg-slate-50", !r.ignored && "text-slate-900")}>{fmtQty(r.total)}</td>
                   {r.cells.map((c, j) => (

@@ -3,7 +3,7 @@ import { CalendarDays } from "lucide-react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { can, isWarehouseRole, PERMS, seesAllContracts, type SessionUser } from "@/lib/permissions";
+import { can, canReviewGoods, isWarehouseRole, PERMS, seesAllContracts, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
 import { InModule, ModuleSwitcher, NavLinks, OnPage, type ModuleKey, type NavItem } from "./nav";
@@ -27,8 +27,9 @@ async function counters(u: SessionUser) {
       -- мои задачи в работе + сданные мне на согласование
       (SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL AND ((assignee_id = ${u.id} AND status IN ('NEW','IN_PROGRESS','WAITING')) OR (creator_id = ${u.id} AND assignee_id <> ${u.id} AND status = 'REVIEW')))::int AS tasks,
       (SELECT COUNT(*) FROM notifications WHERE user_id = ${u.id} AND read_at IS NULL)::int AS notif,
-      (SELECT COUNT(*) FROM wh_returns WHERE ${can(u, PERMS.whReturns)} AND deleted_at IS NULL AND processed_on IS NULL AND received_on < ${addDays(d, -RETURN_DAYS)}::date)::int AS returns`);
-  return res.rows[0] as { overdue: number; tasks: number; notif: number; returns: number };
+      (SELECT COUNT(*) FROM wh_returns WHERE ${can(u, PERMS.whReturns)} AND deleted_at IS NULL AND processed_on IS NULL AND received_on < ${addDays(d, -RETURN_DAYS)}::date)::int AS returns,
+      (SELECT COUNT(*) FROM stock_products WHERE ${canReviewGoods(u)} AND is_new)::int AS new_goods`);
+  return res.rows[0] as { overdue: number; tasks: number; notif: number; returns: number; new_goods: number };
 }
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -94,12 +95,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         { href: "/stock", label: "Остатки", icon: "boxes" },
         { href: "/stock/requests", label: "Заявки", icon: "send" },
         { href: "/stock/products", label: "Товары и коробки", icon: "box" },
+        { href: "/stock/new", label: "Новые товары", icon: "new", badge: c.new_goods, badgeTone: "red" },
         { href: "/stock/norms", label: "Нормы и склады", icon: "sliders" },
       ]
     : [];
   // накладные и получатели — с паспортными данными, поэтому не для права «только смотреть»
   if (can(u, PERMS.stockEdit)) stockItems.splice(2, 0, { href: "/stock/invoices", label: "Накладные", icon: "file" }, { href: "/stock/contacts", label: "Кому и от кого", icon: "contact" });
-  if (stockCount) stockItems.splice(stockView ? stockItems.length - 2 : 0, 0, { href: "/stock/counts", label: "Инвентаризация", icon: "count" });
+  if (stockCount) stockItems.splice(stockView ? stockItems.length - 3 : 0, 0, { href: "/stock/counts", label: "Инвентаризация", icon: "count" });
   if (can(u, PERMS.stockEdit)) stockItems.splice(stockItems.findIndex((i) => i.href === "/stock/counts") + 1, 0, { href: "/stock/writeoffs", label: "Акты списания", icon: "writeoff" });
   stockItems.push({ href: "/stock/help", label: "Инструкция", icon: "book" });
   const rail = modules.length > 1;

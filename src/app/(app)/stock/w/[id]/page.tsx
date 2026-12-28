@@ -9,7 +9,7 @@ import { parseView, viewTitle, withView } from "@/lib/stock/view";
 import { qp, type SP } from "@/components/list";
 import { have, pickNorm, shortage, weeksLeft } from "@/lib/stock/calc";
 import { Alert, Card, LinkButton, PageHeader, Table, Td, Th } from "@/components/ui";
-import { reportInfo, Weeks } from "../../parts";
+import { NewBadge, reportInfo, Weeks } from "../../parts";
 import { DateBar, emptyMove, MoveHint, MoveTable } from "../../views";
 
 export const metadata = { title: "Остатки на складе" };
@@ -117,13 +117,14 @@ export default async function StockWarehousePage({ params, searchParams }: { par
           </thead>
           <tbody>
             {rows.map((r) => {
-              const need = shortage(have(r), r.avgDaily, r.norm);
+              const need = r.p.isNew ? 0 : shortage(have(r), r.avgDaily, r.norm);
               return (
                 <tr key={r.productId} className="hover:bg-slate-50">
                   <Td>
                     <Link href={withView(`/stock/p/${r.productId}`, view)} className="text-brand-700 hover:underline">
                       {r.p.name}
                     </Link>
+                    {r.p.isNew && <NewBadge />}
                   </Td>
                   <Td right className={r.qty < 0 ? "text-rose-600" : undefined}>
                     {fmtQty(r.qty)}

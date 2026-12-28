@@ -1,12 +1,14 @@
 import "server-only";
 import { cache } from "react";
 import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
-import { db, schema } from "@/db";
-import { logActivity } from "@/lib/audit";
+import { db, schema, type Tx } from "@/db";
+import { logActivity, notify } from "@/lib/audit";
 import { normKey } from "@/lib/normalize";
 import { buildPlan, DEFAULT_NORMS, type CalcRow, type Norms } from "@/lib/stock/calc";
 import { today } from "@/lib/format";
 import { DEFAULT_API_URL, fetchBuyout, fetchMovement, fetchStock, fetchStockAt, isTransitStore, shiftDate, StockApiError, type Buyout, type MoveItem, type StockReport } from "@/lib/stock/api";
+import { looksPrinted, matchCards, newGoodsNotice } from "@/lib/stock/new-goods";
+import { canReviewGoods, effectivePerms } from "@/lib/permissions";
 import { FAKE_STOCK, guessBox, guessWarehouse, warehouseShort } from "@/lib/stock/refs";
 import { ITEM_STATS } from "./orders";
 
@@ -26,8 +28,17 @@ export async function loadSalesDays(): Promise<number> {
   return Number.isInteger(v) && v >= 1 && v <= 366 ? v : DEFAULT_SALES_DAYS;
 }
 
+/** Самый большой номер карточки СРМ, который уже видели: всё, что больше, — новые товары */
+const LAST_CARD = "stockLastCard";
+
+/** Руководители с модулем «Остатки»: им приходят новые товары */
+async function goodsReviewers(tx: Tx): Promise<string[]> {
+  const rows = (await tx.execute(sql`SELECT u.id, r.code, r.permissions, u.extra_permissions, u.revoked_permissions FROM users u JOIN roles r ON r.id = u.role_id WHERE u.is_active AND u.deleted_at IS NULL`)).rows as { id: string; code: string; permissions: string[]; extra_permissions: string[]; revoked_permissions: string[] }[];
+  return rows.filter((x) => canReviewGoods({ role: x.code, perms: effectivePerms(x.permissions, x.extra_permissions, x.revoked_permissions) })).map((x) => x.id);
+}
+
 /**
- * Сохраняет остатки, полученные из СРМ. Новые склады и товары заводятся сами: ХАБ, количество в коробке и связь с «Закупками» подставляются по названию.
+ * Сохраняет остатки, полученные из СРМ. Новый товар ждёт подтверждения руководителя (is_new), кроме самой первой загрузки. Новые склады и товары заводятся сами: ХАБ, количество в коробке и связь с «Закупками» подставляются по названию.
  * Строки хранятся только у последних снимков: старые занимают место и не нужны (сами снимки остаются — на них ссылаются накладные).
  */
 export async function ingestReport(report: StockReport, meta: { userId: string | null }) {
@@ -57,16 +68,42 @@ export async function ingestReport(report: StockReport, meta: { userId: string |
         if (i.qty >= FAKE_STOCK) e.fake = true;
         items.set(k, e);
       }
-    const known = new Set((await tx.select({ key: schema.stockProducts.key }).from(schema.stockProducts)).map((p) => p.key));
-    const fresh = [...items].filter(([k]) => !known.has(k));
+    const T = schema.stockProducts;
+    const have = await tx.select({ id: T.id, name: T.name, key: T.key, crmId: T.crmId }).from(T);
+    const cards = report.cards ?? [];
+    const [seen] = await tx.select().from(schema.settings).where(eq(schema.settings.key, LAST_CARD));
+    const last = typeof seen?.value === "number" ? seen.value : null;
+    const m = matchCards(have, cards, last);
+    for (const l of m.link) await tx.update(T).set({ crmId: l.crmId }).where(eq(T.id, l.id));
+    for (const r of m.rename) {
+      await tx.update(T).set({ name: r.name, key: r.key }).where(eq(T.id, r.id));
+      await logActivity(tx, { userId: meta.userId, action: "update", entityType: "stock", entityId: r.id, summary: `Остатки: товар переименован в СРМ, теперь «${r.name}»`, changes: { Название: [r.from, r.name] } });
+    }
+    if (cards.length) {
+      const value = Math.max(last ?? 0, ...cards.map((c) => c.id));
+      if (value !== last) await tx.insert(schema.settings).values({ key: LAST_CARD, value }).onConflictDoUpdate({ target: schema.settings.key, set: { value } });
+    }
+    const known = new Set([...have.map((p) => p.key), ...m.rename.map((r) => r.key)]);
+    const add = new Map([...items].filter(([k]) => !known.has(k)));
+    for (const c of m.fresh) if (!add.has(c.key)) add.set(c.key, { name: c.name, fake: looksPrinted(c.name) });
+    const fresh = [...add];
+    const review = have.length > 0;
     if (fresh.length) {
       const purchase = await tx
         .select({ id: schema.products.id, key: schema.products.key })
         .from(schema.products)
         .where(and(isNull(schema.products.mergedIntoId), inArray(schema.products.key, fresh.map(([k]) => k))));
       const byKey = new Map(purchase.map((p) => [p.key, p.id]));
-      await tx.insert(schema.stockProducts).values(fresh.map(([key, p]) => ({ key, name: p.name, boxQty: guessBox(p.name), isIgnored: p.fake, productId: byKey.get(key) ?? null })));
+      const cardOf = new Map(cards.map((c) => [normKey(c.name), c.id]));
+      await tx.insert(T).values(fresh.map(([key, p]) => ({ key, name: p.name, boxQty: guessBox(p.name), isIgnored: p.fake, productId: byKey.get(key) ?? null, crmId: cardOf.get(key) ?? null, isNew: review })));
+      if (review) {
+        const n = newGoodsNotice(fresh.map(([, p]) => p.name));
+        for (const userId of await goodsReviewers(tx)) await notify(tx, { userId, type: "stock_new_goods", ...n, link: "/stock/new" });
+      }
     }
+    // карточку завели раньше, чем появился условный остаток газеты
+    const fake = [...items].filter(([, p]) => p.fake).map(([k]) => k);
+    if (fake.length) await tx.update(T).set({ isIgnored: true }).where(and(eq(T.isNew, true), inArray(T.key, fake)));
     const pId = new Map((await tx.select({ id: schema.stockProducts.id, key: schema.stockProducts.key }).from(schema.stockProducts)).map((p) => [p.key, p.id]));
 
     const [snap] = await tx.insert(schema.stockSnapshots).values({ source: "api", fileName: null, salesDays: report.salesDays, createdById: meta.userId }).returning();
@@ -137,6 +174,33 @@ export function refreshStock(userId: string | null) {
   return state.running as Promise<Awaited<ReturnType<typeof ingestReport>>>;
 }
 
+const timer = globalThis as unknown as { __stockTimer?: NodeJS.Timeout };
+/** Раз в час без участия людей: иначе о новом товаре узнали бы, только когда кто-то откроет «Остатки» */
+export function startStockWorker() {
+  clearInterval(timer.__stockTimer);
+  const tick = async () => {
+    try {
+      const [last] = await db.select({ at: schema.stockSnapshots.createdAt }).from(schema.stockSnapshots).where(isNull(schema.stockSnapshots.deletedAt)).orderBy(desc(schema.stockSnapshots.createdAt)).limit(1);
+      if (last && Date.now() - last.at.getTime() < STALE_MS) return;
+      await refreshStock(null);
+    } catch {
+      // причина уже записана в state.error и видна на странице
+    }
+  };
+  setTimeout(tick, 40_000);
+  timer.__stockTimer = setInterval(tick, 10 * 60 * 1000);
+}
+
+/** Новые товары, которые ждут подтверждения: сколько их сейчас на складах и в пути */
+export async function newGoods() {
+  const res = await db.execute(sql`
+    SELECT p.id, p.name, p.box_qty AS box, p.shelf_life AS shelf, p.is_ignored AS ignored, p.product_id, p.created_at,
+      COALESCE(SUM(r.qty), 0)::float AS qty, COALESCE(SUM(r.in_transit), 0)::float AS transit, COUNT(*) FILTER (WHERE r.qty > 0)::int AS stores
+    FROM stock_products p LEFT JOIN stock_rows r ON r.product_id = p.id AND r.snapshot_id = (SELECT id FROM stock_snapshots WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1)
+    WHERE p.is_new GROUP BY p.id ORDER BY p.is_ignored, p.name`);
+  return res.rows as { id: string; name: string; box: number | null; shelf: string | null; ignored: boolean; product_id: string | null; created_at: string; qty: number; transit: number; stores: number }[];
+}
+
 export interface SnapshotInfo {
   id: string;
   createdAt: Date;
@@ -166,11 +230,11 @@ const loadRefs = cache(async () => {
   ]);
   const ordered = new Map((orderedRes.rows as { product_id: string; qty: string }[]).map((r) => [r.product_id, Number(r.qty)]));
   const warehouses = allWarehouses.filter((w) => !w.isIgnored).map((w) => ({ id: w.id, name: w.shortName, kind: w.kind, parentId: w.parentId, min: n(w.minWeeks), target: n(w.targetWeeks) }));
-  const products = allProducts.filter((p) => !p.isIgnored).map((p) => ({ id: p.id, name: p.name, boxQty: p.boxQty, min: n(p.minWeeks), target: n(p.targetWeeks), ordered: p.productId ? (ordered.get(p.productId) ?? 0) : 0, linked: !!p.productId }));
+  const products = allProducts.filter((p) => !p.isIgnored).map((p) => ({ id: p.id, name: p.name, boxQty: p.boxQty, min: n(p.minWeeks), target: n(p.targetWeeks), isNew: p.isNew, ordered: p.productId ? (ordered.get(p.productId) ?? 0) : 0, linked: !!p.productId }));
   // не учитываются (транзитный склад, газеты и купоны) — только для таблицы «товары × склады»
   const hidden = {
     warehouses: allWarehouses.filter((w) => w.isIgnored).map((w) => ({ id: w.id, name: w.shortName, kind: w.kind, parentId: w.parentId, min: null, target: null })),
-    products: allProducts.filter((p) => p.isIgnored).map((p) => ({ id: p.id, name: p.name, min: null, target: null })),
+    products: allProducts.filter((p) => p.isIgnored).map((p) => ({ id: p.id, name: p.name, min: null, target: null, isNew: p.isNew })),
   };
   const wByKey = new Map(allWarehouses.map((w) => [w.key, w.id]));
   const pByKey = new Map(allProducts.map((p) => [p.key, p.id]));
@@ -184,7 +248,7 @@ function assemble(snapshot: SnapshotInfo, refs: Refs, raw: RawRow[]) {
   const okP = new Set(products.map((p) => p.id));
   const rows: CalcRow[] = raw.filter((r) => okW.has(r.warehouseId) && okP.has(r.productId));
   const hidden = { ...refs.hidden, rows: raw.filter((r) => !(okW.has(r.warehouseId) && okP.has(r.productId))) };
-  return { snapshot, warehouses, products, rows, norms, hidden, plan: buildPlan(rows, warehouses, products, norms) };
+  return { snapshot, warehouses, products, rows, norms, hidden, plan: buildPlan(rows, warehouses, products.filter((p) => !p.isNew), norms) };
 }
 
 /** Последние данные из СРМ и всё, что по ним посчитано. Итоги не хранятся — считаются при каждом открытии */

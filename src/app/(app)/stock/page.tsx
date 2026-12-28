@@ -12,7 +12,7 @@ import { ActionForm, SubmitButton } from "@/components/client";
 import { Alert, Card, Empty, PageHeader, Stat, Table, Tabs, Td, Th } from "@/components/ui";
 import { qp, type SP } from "@/components/list";
 import { refreshStockAction } from "./actions";
-import { reportInfo, TestBadge, Weeks } from "./parts";
+import { NewBadge, NewGoodsNote, reportInfo, TestBadge, Weeks } from "./parts";
 import { addMove, DateBar, emptyMove, excelHref, MatrixView, MoveHint, MoveTable, type MoveValues } from "./views";
 
 export const metadata = { title: "Остатки" };
@@ -91,6 +91,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
           <Alert tone="red">Не удалось получить данные из СРМ: {problem}</Alert>
         </div>
       )}
+      {d && view.mode === "now" && <NewGoodsNote d={d} />}
       {d ? (
         <Overview d={d} tab={tab} view={view} q={q} />
       ) : mv ? (
@@ -231,7 +232,7 @@ function lowMap(d: StockData): Low {
   const P = new Map(d.products.map((p) => [p.id, p]));
   const out: Low = new Map();
   for (const r of d.rows) {
-    const w = weeksLeft(have(r), r.avgDaily);
+    const w = P.get(r.productId)?.isNew ? null : weeksLeft(have(r), r.avgDaily);
     if (w === null || w >= pickNorm(d.norms.store, W.get(r.warehouseId), P.get(r.productId)).min) continue;
     for (const k of [r.warehouseId, r.productId]) {
       const e = out.get(k) ?? { low: 0, empty: 0 };
@@ -344,6 +345,7 @@ function ByProduct({ d, low, rc, view }: { d: StockData; low: Low; rc: Set<strin
                 <Link href={withView(`/stock/p/${p.id}`, view)} className="text-brand-700 hover:underline">
                   {p.name}
                 </Link>
+                {p.isNew && <NewBadge />}
               </Td>
               <Td right>{fmtQty(t.rc)}</Td>
               <Td right>{fmtQty(t.stores)}</Td>
@@ -352,7 +354,7 @@ function ByProduct({ d, low, rc, view }: { d: StockData; low: Low; rc: Set<strin
               <Td right>
                 <Weeks value={weeksLeft(Math.max(0, t.rc + t.stores + t.transit), t.avg)} min={d.norms.buy.min} />
               </Td>
-              <LowCell v={low.get(p.id)} />
+              {p.isNew ? <Td right>—</Td> : <LowCell v={low.get(p.id)} />}
             </tr>
           );
         })}

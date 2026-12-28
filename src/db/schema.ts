@@ -675,6 +675,10 @@ export const stockProducts = pgTable("stock_products", {
   isIgnored: boolean("is_ignored").notNull().default(false),
   minWeeks: numeric("min_weeks", { precision: 6, scale: 1 }),
   targetWeeks: numeric("target_weeks", { precision: 6, scale: 1 }),
+  /// номер карточки в СРМ: по нему видно, что товар переименовали, а не завели новый
+  crmId: integer("crm_id"),
+  /// появился в СРМ, руководитель ещё не подтвердил: виден в остатках, в заявки не входит
+  isNew: boolean("is_new").notNull().default(false),
   createdAt: created(),
 });
 

@@ -19,12 +19,14 @@ export interface MProduct {
   name: string;
   min: number | null;
   target: number | null;
+  /** ещё не подтверждён руководителем: в заявки не входит, поэтому без цвета */
+  isNew?: boolean;
 }
 export type Tone = "red" | "amber" | "green" | null;
 export interface Matrix {
   groups: { title: string; cols: MWarehouse[] }[];
   /** ignored — товар не учитывается в заявках (газеты, купоны): такие строки идут в конце отдельным блоком */
-  rows: { productId: string; name: string; total: number; ignored: boolean; cells: ({ v: number; tone: Tone } | null)[] }[];
+  rows: { productId: string; name: string; total: number; ignored: boolean; isNew?: boolean; cells: ({ v: number; tone: Tone } | null)[] }[];
 }
 
 export function warehouseGroups<W extends { id: string; kind: string; parentId: string | null; name: string }>(list: W[]) {
@@ -57,7 +59,7 @@ function assemble(warehouses: MWarehouse[], products: MProduct[], hidden: Hidden
     .sort((a, b) => Number(a.ignored) - Number(b.ignored) || a.p.name.localeCompare(b.p.name, "ru"))
     .map(({ p, ignored }) => {
       const cs = cols.map((w) => cells.get(`${w.id}|${p.id}`) ?? null);
-      return { productId: p.id, name: p.name, total: cs.reduce((a, c) => a + (c?.v ?? 0), 0), ignored, cells: cs };
+      return { productId: p.id, name: p.name, total: cs.reduce((a, c) => a + (c?.v ?? 0), 0), ignored, ...(p.isNew && { isNew: true }), cells: cs };
     });
   return { groups, rows };
 }
@@ -73,7 +75,7 @@ export function stockMatrix(d: { warehouses: MWarehouse[]; products: MProduct[];
     const w = W.get(r.warehouseId);
     if (!w || !P.has(r.productId)) continue;
     let tone: Tone = null;
-    if (w.kind !== "RC") {
+    if (w.kind !== "RC" && !P.get(r.productId)!.isNew) {
       const weeks = weeksLeft(have(r), r.avgDaily);
       const min = pickNorm(d.norms.store, w, P.get(r.productId)).min;
       if (weeks !== null) tone = weeks < min / 2 ? "red" : weeks < min ? "amber" : "green";
@@ -154,7 +156,7 @@ export async function matrixXlsx(m: Matrix, title: string, legend: boolean) {
     }
     const row = ws.getRow(at++);
     if (r.ignored) row.font = { color: { argb: "FF64748B" } };
-    row.getCell(1).value = r.name;
+    row.getCell(1).value = r.isNew ? `${r.name} (новый)` : r.name;
     row.getCell(2).value = r.total;
     row.getCell(2).font = { bold: true };
     r.cells.forEach((x, j) => {

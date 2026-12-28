@@ -99,6 +99,9 @@ export function can(u: SessionUser | null | undefined, p: Perm): boolean {
 /** Договоры всех поставщиков: согласующий тоже должен их видеть */
 export const seesAllContracts = (u: SessionUser) => can(u, PERMS.contractsViewAll) || can(u, PERMS.contractsApprove);
 
+/** Новые товары из СРМ подтверждает руководитель, которому выдан модуль «Остатки» */
+export const canReviewGoods = (u: { role: string; perms: Set<string> }) => u.role === "ADMIN" && u.perms.has(PERMS.stockEdit);
+
 /** Итоговые права сотрудника: права роли без снятых + выданные дополнительно */
 export function effectivePerms(rolePerms: string[], extra: string[] = [], revoked: string[] = []): Set<string> {
   return new Set([...rolePerms.filter((p) => !revoked.includes(p)), ...extra]);

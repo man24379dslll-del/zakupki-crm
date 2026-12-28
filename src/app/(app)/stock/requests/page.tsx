@@ -7,7 +7,7 @@ import { hubShipmentsInOrder, loadStock, shipmentsInOrder, type StockData } from
 import { pickNorm } from "@/lib/stock/calc";
 import { Alert, btnClass, Card, Empty, PageHeader, Table, Tabs, Td, Th } from "@/components/ui";
 import { qp, type SP } from "@/components/list";
-import { NoReport, reportInfo, TestBadge, wk, Weeks } from "../parts";
+import { NewGoodsNote, NoReport, reportInfo, TestBadge, wk, Weeks } from "../parts";
 
 export const metadata = { title: "Заявки по остаткам" };
 
@@ -54,6 +54,7 @@ export default async function StockRequestsPage({ searchParams }: { searchParams
           </a>
         }
       />
+      <NewGoodsNote d={d} />
       <Tabs base="/stock/requests" current={tab} tabs={[{ key: "ship", label: "С РЦ", count: ships.length }, { key: "hub", label: "С ХАБов на склады", count: hubs.length }, { key: "buy", label: "Закупка", count: buys.length }]} />
       {tab === "ship" ? <Ship d={d} ships={ships} to={qp(sp, "to")} made={made} /> : tab === "hub" ? <FromHubs d={d} list={hubs} to={qp(sp, "to")} made={made} /> : <Buy d={d} buys={buys} />}
     </>

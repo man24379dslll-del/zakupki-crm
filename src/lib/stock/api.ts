@@ -1,4 +1,5 @@
 import { normKey } from "../normalize";
+import type { ApiCard } from "./new-goods";
 
 /**
  * Остатки из складского учёта СРМ по API (MCP: JSON-RPC по HTTPS, ключ — Bearer). Только чтение.
@@ -18,6 +19,8 @@ export interface StockReport {
   /** за сколько дней продаж посчитан средний расход */
   salesDays: number;
   warehouses: { name: string; items: StockItem[] }[];
+  /** все карточки товаров СРМ, в том числе без остатка; нет — список прочитать не удалось */
+  cards?: ApiCard[];
 }
 export interface StockItem {
   name: string;
@@ -132,42 +135,64 @@ export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], move
 
 export class StockApiError extends Error {}
 
-/** Запрос к серверу складского учёта; все страницы ответа */
+/** Один запрос к серверу складского учёта */
+async function callOnce<T>(tool: string, args: Record<string, unknown>, cfg: { url: string; token: string }): Promise<T> {
+  const res = await fetch(cfg.url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: tool, arguments: args },
+    }),
+    signal: AbortSignal.timeout(120_000),
+  }).catch((e: Error) => {
+    throw new StockApiError(`Нет связи с СРМ: ${e.message}`);
+  });
+  if (res.status === 401) throw new StockApiError("СРМ отклонила ключ доступа: он неверный или его сменили");
+  if (res.status === 429) throw new StockApiError("Слишком много запросов к СРМ, попробуйте через минуту");
+  if (!res.ok) throw new StockApiError(`СРМ ответила ошибкой HTTP ${res.status}`);
+  const j = (await res.json().catch(() => null)) as {
+    error?: { message?: string };
+    result?: { isError?: boolean; content?: { text?: string }[] };
+  } | null;
+  const text = j?.result?.content?.[0]?.text;
+  if (!j || j.error || j.result?.isError || !text) throw new StockApiError(`СРМ: ${(j?.error?.message ?? text ?? "неожиданный ответ").slice(0, 200)}`);
+  return JSON.parse(text) as T;
+}
+
+/** Все страницы ответа */
 export async function callAll<T>(tool: string, args: Record<string, unknown>, cfg: { url: string; token: string }): Promise<T[]> {
   const rows: T[] = [];
   for (let offset: number | null = 0, page = 0; offset !== null; page++) {
     if (page > 50) throw new StockApiError(`${tool}: слишком много страниц`);
-    const res = await fetch(cfg.url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: page + 1,
-        method: "tools/call",
-        params: { name: tool, arguments: { ...args, limit: 5000, offset } },
-      }),
-      signal: AbortSignal.timeout(120_000),
-    }).catch((e: Error) => {
-      throw new StockApiError(`Нет связи с СРМ: ${e.message}`);
-    });
-    if (res.status === 401) throw new StockApiError("СРМ отклонила ключ доступа: он неверный или его сменили");
-    if (res.status === 429) throw new StockApiError("Слишком много запросов к СРМ, попробуйте через минуту");
-    if (!res.ok) throw new StockApiError(`СРМ ответила ошибкой HTTP ${res.status}`);
-    const j = (await res.json().catch(() => null)) as {
-      error?: { message?: string };
-      result?: { isError?: boolean; content?: { text?: string }[] };
-    } | null;
-    const text = j?.result?.content?.[0]?.text;
-    if (!j || j.error || j.result?.isError || !text) throw new StockApiError(`СРМ: ${(j?.error?.message ?? text ?? "неожиданный ответ").slice(0, 200)}`);
-    const p = JSON.parse(text) as { rows: T[]; next_offset: number | null };
+    const p: { rows: T[]; next_offset: number | null } = await callOnce(tool, { ...args, limit: 5000, offset }, cfg);
     rows.push(...p.rows);
     offset = p.next_offset;
   }
   return rows;
+}
+
+/**
+ * Карточки товаров, в том числе без остатка. Списка целиком СРМ не отдаёт, только поиск по части названия, до 100 за раз:
+ * спрашиваем по буквам. Если карточку так и не нашли, она попадёт к нам, когда товар появится на складе.
+ */
+const LETTERS = [..."абвгдежзиклмнопрстуфхцчшыьэюяaeiouy"];
+async function fetchCards(cfg: Cfg): Promise<ApiCard[]> {
+  const out = new Map<number, string>();
+  for (let i = 0; i < LETTERS.length; i += 6)
+    await Promise.all(
+      LETTERS.slice(i, i + 6).map(async (product_search) => {
+        const r = await callOnce<{ products?: { id_product_stock: number | string; name_product_stock: string }[] }>("stock_filter_options", { product_search }, cfg);
+        for (const p of r.products ?? []) out.set(Number(p.id_product_stock), p.name_product_stock);
+      }),
+    );
+  return [...out].map(([id, name]) => ({ id, name }));
 }
 
 export const shiftDate = (iso: string, n: number) => {
@@ -204,14 +229,16 @@ export async function fetchBuyout(cfg: Cfg, last: string): Promise<Buyout> {
 
 /** Остатки сейчас, товар в пути и расход за последние days полных дней (до вчера включительно) */
 export async function fetchStock(cfg: Cfg, days: number, today: string, buyout: Promise<Buyout>): Promise<StockReport> {
-  const [balance, transfers, moves, share] = await Promise.all([
+  const [balance, transfers, moves, share, cards] = await Promise.all([
     callAll<ApiBalance>("stock_balance", { group_by: "store_product" }, cfg),
     callAll<ApiTransfer>("stock_transfers", { in_transit_only: true, with_products: true }, cfg),
     sales(shiftDate(today, -days), shiftDate(today, -1), cfg),
     buyout,
+    // без списка карточек остатки всё равно обновляются
+    fetchCards(cfg).catch((): ApiCard[] => []),
   ]);
   if (!balance.length) throw new StockApiError("СРМ не вернула остатков");
-  return buildStock(balance, transfers, moves, days, share);
+  return { ...buildStock(balance, transfers, moves, days, share), cards: cards.length ? cards : undefined };
 }
 
 /** Остатки на конец дня date и расход за days дней по этот день включительно. Товар в пути на прошлую дату СРМ не отдаёт */
