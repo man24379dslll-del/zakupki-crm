@@ -5,10 +5,11 @@ import { db } from "@/db";
 import { AccessError, getCurrentUser } from "@/lib/auth";
 import { fdate, fstr, safe, UserError } from "@/lib/forms";
 import { can, PERMS } from "@/lib/permissions";
-import { ALWAYS, removeLink, saveKit, saveKits, saveLink, setCrmStart, syncCrm } from "@/lib/services/crm-sync";
+import { ALWAYS, removeLink, saveKit, saveKits, saveLink, saveStockDays, setCrmStart, syncCrm } from "@/lib/services/crm-sync";
 import { OrdersApiError } from "@/lib/warehouse/crm-api";
 import { GoodsFileError } from "@/lib/warehouse/goods-xlsx";
 import { parseKits } from "@/lib/warehouse/kits-xlsx";
+import { MAX_STOCK_DAYS } from "@/lib/warehouse/need";
 import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -40,6 +41,18 @@ export async function syncCrmAction(_: ActionResult, _fd: FormData): Promise<Act
     } catch (e) {
       throw new UserError(e instanceof OrdersApiError ? `${e.message}. Попробуйте позже` : "Не удалось обновить отправки. Попробуйте позже");
     }
+  });
+}
+
+export async function saveStockDaysAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  return safe(async () => {
+    const u = await need();
+    const [min, max] = ["min", "max"].map((k) => Number(fstr(fd.get(k)) ?? NaN));
+    if (![min, max].every((n) => Number.isInteger(n) && n >= 1 && n <= MAX_STOCK_DAYS)) throw new UserError(`Укажите дни целым числом от 1 до ${MAX_STOCK_DAYS}`);
+    if (min > max) throw new UserError("Первое число должно быть не больше второго");
+    await db.transaction((tx) => saveStockDays(tx, { min, max }, u.id));
+    refresh();
+    return { ok: "Сохранено, пределы пересчитаны" };
   });
 }
 

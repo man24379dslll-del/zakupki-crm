@@ -5,9 +5,10 @@ import { logActivity } from "@/lib/audit";
 import { addDays, fmtDate, today } from "@/lib/format";
 import { UserError } from "@/lib/forms";
 import { goodsMatcher, isCancelled, isReturned, isSingle, lineKey, SENT, statusDay, type CrmOrder } from "@/lib/warehouse/crm";
-import { cancelledFrom, deliveredOn, OrdersApiError, ordersConfig, returnedOn, sentOn, statusHistory, type OrdersConfig } from "@/lib/warehouse/crm-api";
+import { cancelledFrom, createdTotals, deliveredOn, OrdersApiError, ordersConfig, returnedOn, returnedTotals, sentOn, statusHistory, type OrdersConfig, type Total } from "@/lib/warehouse/crm-api";
 import type { Kit } from "@/lib/warehouse/kits-xlsx";
 import { isDate } from "@/lib/warehouse/month";
+import { daysLeft, lastDays, level, limits, perDay, readStockDays, trend, WEEK, WINDOW, type StockDays } from "@/lib/warehouse/need";
 import { balancesAt, CRM_START, crmStart, listGoods, lockGoods } from "./goods";
 
 /**
@@ -29,8 +30,10 @@ const MAX_DAYS = 45;
 interface SyncState {
   /** когда закончили обновление */
   at: string | null;
-  /** с какого дня есть данные */
+  /** с какого дня есть точные данные: раньше него списывать нельзя */
   first: string;
+  /** с какого дня есть приблизительные — для среднего расхода */
+  history?: string;
   /** последний прочитанный день */
   day: string;
   /** по какой день искали пропущенные заказы и отмены */
@@ -162,6 +165,38 @@ async function check(cfg: OrdersConfig, from: string, to: string, first: string)
   await db.transaction((tx) => store(tx, entries));
 }
 
+/**
+ * Дни до начала учёта — по сводке СРМ, только для среднего расхода. Возврат точный, а отправка приблизительная:
+ * дня отправки в сводке нет, берём следующий после создания заказа. Заказов за эти дни в wh_crm_orders нет,
+ * поэтому store() эти дни не пересчитывает, а остатки их не видят: день начала не раньше first.
+ */
+async function readHistory(cfg: OrdersConfig, s: SyncState, target: string) {
+  let after: Total[] | null = null;
+  for (let d = addDays(s.history ?? s.first, -1); d >= target; d = addDays(d, -1)) {
+    const late = after ?? (await createdTotals(cfg, d)).returned;
+    const back = await returnedTotals(cfg, d);
+    const sent = await createdTotals(cfg, addDays(d, -1));
+    after = sent.returned;
+    const rows: (typeof schema.whCrmDays.$inferInsert)[] = [];
+    const add = (kind: "shipped" | "returned", plus: Total[], minus: Total[]) => {
+      const sum = new Map<number, number>();
+      for (const t of plus) sum.set(t.id, (sum.get(t.id) ?? 0) + t.qty);
+      for (const t of minus) sum.set(t.id, (sum.get(t.id) ?? 0) - t.qty);
+      for (const [productId, qty] of sum) if (qty > 0) rows.push({ date: d, kind, productId, qty });
+    };
+    add("shipped", sent.all, []);
+    add("returned", back, late);
+    await db.transaction(async (tx) => {
+      await lock(tx);
+      await addProducts(tx, [...sent.all, ...back]);
+      await tx.delete(schema.whCrmDays).where(eq(schema.whCrmDays.date, d));
+      if (rows.length) await tx.insert(schema.whCrmDays).values(rows);
+      s.history = d;
+      await putSetting(tx, SYNC, s);
+    });
+  }
+}
+
 type Run = { running: Promise<void> | null; error: string | null; errorAt: number };
 const run: Run = ((globalThis as { __crmSync?: Run }).__crmSync ??= { running: null, error: null, errorAt: 0 });
 
@@ -188,6 +223,7 @@ export function syncCrm(): Promise<void> {
       await db.transaction(autoLink);
       s.at = new Date().toISOString();
       await putSetting(db, SYNC, s);
+      await readHistory(cfg, s, addDays(now, -WINDOW));
       run.error = null;
     } catch (e) {
       run.error = e instanceof OrdersApiError ? e.message : "Не удалось обновить отправки";
@@ -298,6 +334,41 @@ export async function getKit(id: number) {
   return c ? { ...c, parts: await db.select().from(PARTS).where(eq(PARTS.productId, id)) } : null;
 }
 export const kitsLoaded = async () => Number((await db.execute(sql`SELECT COUNT(DISTINCT product_id) AS n FROM wh_crm_parts`)).rows[0].n);
+
+// ---------- расход и запас ----------
+const STOCK_DAYS_KEY = "whStockDays";
+export const stockDays = async (tx: Q = db) => readStockDays(await setting(STOCK_DAYS_KEY, tx));
+export async function saveStockDays(tx: Tx, d: StockDays, userId: string) {
+  const was = await stockDays(tx);
+  if (was.min === d.min && was.max === d.max) return;
+  await putSetting(tx, STOCK_DAYS_KEY, d);
+  await logActivity(tx, { userId, action: "update", entityType: "warehouse", entityId: "stock-days", summary: `Склад: запас держать от ${d.min} до ${d.max} дней`, changes: { "Запас, дней": [`${was.min}–${was.max}`, `${d.min}–${d.max}`] } });
+}
+
+/** Средний расход и пределы запаса по товарам склада. С остатком сравниваем, только когда он ведётся по заказам СРМ */
+export async function goodsNeed() {
+  const now = today();
+  const [s, days, start, goods] = await Promise.all([setting<SyncState>(SYNC), stockDays(), crmStart(), listGoods()]);
+  const available = s && (s.history ?? s.first);
+  const month = available ? lastDays(now, WINDOW, available) : null;
+  if (!month) return { month, days, compare: false, rows: [], unknown: 0 };
+  const week = month.days >= 2 * WEEK ? lastDays(now, WEEK, month.from) : null;
+  const compare = !!start && start <= now;
+  const [report, bal] = await Promise.all([crmReport(month.from, month.to), compare ? balancesAt(now) : null]);
+  const info = new Map(goods.map((g) => [g.id, g]));
+  const rows = report.rows.flatMap((r) => {
+    const g = r.goodsId ? info.get(r.goodsId) : undefined;
+    if (!g) return [];
+    const avg = perDay(r.days, month);
+    const l = limits(avg.net, days);
+    const w = week && perDay(r.days, week).shipped;
+    const b = bal?.get(g.id);
+    const good = b?.countedOn ? b.good : null;
+    return [{ g, avg, ...l, week: w, trend: w === null ? null : trend(w, avg.shipped), good, left: good === null ? null : daysLeft(good, avg.net), level: good === null ? null : level(good, l) }];
+  });
+  return { month, days, compare, rows: rows.sort((a, b) => b.avg.net - a.avg.net), unknown: report.rows.filter((r) => r.state === "none").length };
+}
+export type NeedRow = Awaited<ReturnType<typeof goodsNeed>>["rows"][number];
 
 // ---------- правка ----------
 /** Справочник наборов из Excel. Состав, указанный человеком, не меняется */

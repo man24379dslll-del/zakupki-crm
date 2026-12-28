@@ -77,6 +77,25 @@ export const returnedOn = (cfg: OrdersConfig, d: string) => search(cfg, { ...day
 /** Отменены, созданы в этом промежутке */
 export const cancelledFrom = (cfg: OrdersConfig, from: string, to: string) => search(cfg, { date_from: from, date_to: to, status_id: STATUS.cancelled });
 
+/** Сводка СРМ: сколько штук каждого товара в заказах. Один запрос вместо чтения всех заказов */
+export interface Total {
+  id: number;
+  name: string;
+  qty: number;
+}
+async function totals(cfg: OrdersConfig, filter: Record<string, unknown>): Promise<Total[]> {
+  const r = await call<{ groups?: { key: unknown; name?: unknown; quantity?: unknown }[] }>(cfg, "orders_products_summary", { ...OURS, ...filter, group_by: "product" });
+  if (!Array.isArray(r.groups)) throw new OrdersApiError("СРМ вернула неожиданный ответ");
+  return r.groups.map((x) => ({ id: Number(x.key), name: String(x.name ?? "").replace(/\s+/g, " ").trim(), qty: Number(x.quantity) })).filter((x) => Number.isInteger(x.id) && x.id > 0 && Number.isInteger(x.qty) && x.qty > 0);
+}
+/** Товар заказов, созданных в этот день и потом отправленных: ещё едут, доставлены, вернулись */
+export async function createdTotals(cfg: OrdersConfig, d: string) {
+  const [sent, delivered, returned] = await Promise.all([STATUS.sent, STATUS.delivered, STATUS.returned].map((status_id) => totals(cfg, { ...day(d), status_id })));
+  return { all: [...sent, ...delivered, ...returned], returned };
+}
+/** Вернувшееся в этот день вместе с созданным в этот день и вернувшимся позже (createdTotals().returned) */
+export const returnedTotals = (cfg: OrdersConfig, d: string) => totals(cfg, { ...day(d), status_id: STATUS.returned, with_returns: true });
+
 export async function statusHistory(cfg: OrdersConfig, id: number): Promise<StatusStep[]> {
   const o = await call<{ status_history?: StatusStep[] }>(cfg, "orders_get", { order_id: id });
   return (o.status_history ?? []).map((h) => ({ to: String(h.to), changed_at: String(h.changed_at) }));

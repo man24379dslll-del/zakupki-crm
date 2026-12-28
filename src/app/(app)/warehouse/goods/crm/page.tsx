@@ -47,7 +47,8 @@ export default async function CrmPage({ searchParams }: { searchParams: Promise<
   const [st, start, un, kits] = await Promise.all([crmStatus(), crmStart(), crmUnknown(), kitsLoaded()]);
   const p = period(qp(sp, "from"), qp(sp, "to"));
   const to = p.to;
-  const from = st.first && p.from < st.first && st.first <= to ? st.first : p.from;
+  // раньше первого дня данные приблизительные, они только для среднего расхода
+  const from = st.first && p.from < st.first ? st.first : p.from;
   const { rows: all, orders } = await crmReport(from, to);
   const words = normKey(qp(sp, "q")).split(" ").filter(Boolean);
   const rows = all.filter((r) => words.every((w) => normKey(r.name).includes(w)));
