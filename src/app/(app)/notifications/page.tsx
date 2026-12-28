@@ -1,7 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { isWarehouseRole } from "@/lib/permissions";
 import { fmtDateTime } from "@/lib/format";
 import { markNotificationsRead } from "@/app/actions/common";
 import { ModuleLink } from "../nav";
@@ -18,7 +17,7 @@ export default async function Notifications() {
         title="Уведомления"
         actions={
           <>
-            {!isWarehouseRole(u.role) && <ModuleLink href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</ModuleLink>}
+            <ModuleLink href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</ModuleLink>
             {rows.some((r) => !r.readAt) && <form action={markNotificationsRead}><button className={btnClass("secondary", "sm")}>Отметить все прочитанными</button></form>}
           </>
         }

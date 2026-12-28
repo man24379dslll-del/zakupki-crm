@@ -1,17 +1,77 @@
+import type { ModuleKey } from "./modules";
+import { isWarehouseRole, PERMS, type Perm, type Role } from "./permissions";
+
 /**
- * Что нового в программе. Новая запись — сверху; после деплоя каждая ещё не объявленная версия
- * один раз приходит всем активным сотрудникам в уведомления (src/lib/updates.ts).
- * Пишите для закупщиков: что появилось и где это найти, без технических подробностей.
+ * Что нового в программе, по всем модулям. Новая запись — сверху; после деплоя каждая ещё не объявленная версия
+ * один раз приходит в уведомления тем, у кого есть доступ к её модулю (src/lib/updates.ts).
+ * Пишите для сотрудников: что появилось и где это найти, без технических подробностей.
  */
 export interface Release {
   /** уникальный идентификатор, по нему запоминается, что версия уже объявлена */
   version: string;
   date: string;
+  /** чей это модуль; не указан — «Закупки» и общее, получают все, кроме ролей склада */
+  module?: ModuleKey;
   title: string;
-  items: string[];
+  /** пункт с need видят только те, у кого есть хотя бы одно из этих прав */
+  items: (string | { text: string; need: Perm[] })[];
 }
 
+/** Кому открыт модуль: достаточно одного права */
+const MODULE_NEED: Record<Exclude<ModuleKey, "purchases">, Perm[]> = {
+  stock: [PERMS.stockView, PERMS.stockEdit],
+  warehouse: [PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan],
+  users: [PERMS.usersManage],
+  settings: [PERMS.settingsEdit, PERMS.auditView, PERMS.importRun, PERMS.deleteRecords],
+};
+
+/** Обновления, которые касаются сотрудника: его модули и права. Роли склада видят только «Склады» */
+export function releasesFor(u: { role: Role; perms: Set<string> }, list: Release[] = CHANGELOG) {
+  const any = (need: Perm[]) => need.some((p) => u.perms.has(p));
+  return list.flatMap((r) => {
+    const module = r.module ?? "purchases";
+    if (module !== "warehouse" && isWarehouseRole(u.role)) return [];
+    if (module !== "purchases" && !any(MODULE_NEED[module])) return [];
+    const items = r.items.flatMap((i) => (typeof i === "string" ? [i] : any(i.need) ? [i.text] : []));
+    return items.length ? [{ version: r.version, date: r.date, title: r.title, module, items }] : [];
+  });
+}
+
+const STOCK = [PERMS.stockView];
+const STOCK_EDIT = [PERMS.stockEdit];
+const GOODS = [PERMS.whGoods];
+
 export const CHANGELOG: Release[] = [
+  {
+    version: "2026-12-28-warehouse-start",
+    date: "2026-12-28",
+    module: "warehouse",
+    title: "что появилось в декабре",
+    items: [
+      "Теперь программа сообщает и об обновлениях «Складов». Все они собраны в «Что нового»: колокольчик → «Что нового в программе».",
+      { need: GOODS, text: "«Остатки» — один раздел с тремя вкладками. «Запас»: сколько товара лежит, сколько уходит в день и сколько держать. «Движение»: что пришло и ушло за выбранные дни. «Заказы»: какие заказы отправили и какие вернулись." },
+      { need: GOODS, text: "Отправки и возвраты по Почте, 5Post и CDEK программа сама берёт из заказов СРМ, раз в час." },
+      { need: GOODS, text: "В меню появилась «Настройка»: там связывают товары СРМ с товарами склада и задают, на сколько дней держать запас." },
+      { need: GOODS, text: "Стельки каждого размера, морской коллаген №30 и №120, детокс-патчи в коробках и в пакетиках считаются отдельно." },
+      { need: GOODS, text: "В колокольчик приходят новые перемещения, расхождения при приёмке и товары СРМ, которые не связаны со складом." },
+      { need: [PERMS.whReturns], text: "О возвратах, у которых сегодня последний день срока или срок уже прошёл, колокольчик предупредит после 9:00." },
+    ],
+  },
+  {
+    version: "2026-12-28-stock-start",
+    date: "2026-12-28",
+    module: "stock",
+    title: "что появилось в декабре",
+    items: [
+      "Теперь программа сообщает и об обновлениях «Остатков». Все они собраны в «Что нового»: колокольчик → «Что нового в программе».",
+      { need: STOCK, text: "«Остатки» → «Таблица»: все товары и склады на одном экране. Цвет показывает, на сколько хватит товара. Таблицу можно выгрузить в Excel." },
+      { need: STOCK, text: "Остатки можно посмотреть на прошлую дату, а движение — за период: полоса над плитками в «Остатках»." },
+      { need: STOCK, text: "Если товара на РЦ не хватает на всех, программа делит его так, чтобы у складов он закончился в одно время. Подробности — жёлтая строка «На РЦ мало товара» в «Заявках»." },
+      { need: STOCK, text: "Новый товар из СРМ появляется сам, с пометкой «новый». В заявки он попадёт, когда руководитель подтвердит его в разделе «Новые товары»." },
+      { need: STOCK_EDIT, text: "Разделы «Инвентаризация» и «Акты списания»: пересчёт склада с бланком в Excel, итоговый акт и ТОРГ-16." },
+      { need: STOCK, text: "В «Инструкции» появились разделы «Как всё считается»: расход, заявки и закупка разобраны на примерах." },
+    ],
+  },
   {
     version: "2026-12-28-orders-excel",
     date: "2026-12-28",

@@ -1,12 +1,13 @@
-import { and, eq, notInArray, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, schema } from "../db";
-import { CHANGELOG } from "./changelog";
-import { WAREHOUSE_ROLES } from "./permissions";
+import { CHANGELOG, releasesFor } from "./changelog";
+import { MODULE_LABEL } from "./modules";
+import { effectivePerms } from "./permissions";
 
 const KEY = "announcedVersion";
 
 /**
- * Рассылает уведомления о версиях из CHANGELOG, которые ещё не объявлялись.
+ * Рассылает уведомления о версиях из CHANGELOG, которые ещё не объявлялись: каждому — только о его модулях и правах.
  * Вызывается при старте контейнера (scripts/migrate.ts), поэтому без "server-only".
  * Самый первый запуск объявляет только последнюю версию, чтобы не засыпать историей.
  */
@@ -21,19 +22,17 @@ export async function announceUpdates() {
     const fresh = CHANGELOG.slice(0, idx === -1 ? CHANGELOG.length : idx).reverse();
     if (!fresh.length) return 0;
 
-    const users = await tx.select({ id: schema.users.id }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(and(eq(schema.users.isActive, true), notInArray(schema.roles.code, [...WAREHOUSE_ROLES]))); // ролям склада закупочные новости не нужны
-    for (const r of fresh) {
-      if (!users.length) break;
-      await tx.insert(schema.notifications).values(
-        users.map((u) => ({
-          userId: u.id,
-          type: "app_update",
-          title: `Обновление программы: ${r.title}`,
-          body: r.items.map((i) => `• ${i}`).join("\n"),
-          link: `/whats-new#v-${r.version}`,
-        })),
-      );
-    }
+    const users = await tx.select({ id: schema.users.id, extra: schema.users.extraPermissions, revoked: schema.users.revokedPermissions, role: schema.roles.code, perms: schema.roles.permissions }).from(schema.users).innerJoin(schema.roles, eq(schema.roles.id, schema.users.roleId)).where(eq(schema.users.isActive, true));
+    const rows = users.flatMap((u) =>
+      releasesFor({ role: u.role, perms: effectivePerms(u.perms, u.extra, u.revoked) }, fresh).map((r) => ({
+        userId: u.id,
+        type: "app_update",
+        title: `${r.module === "purchases" ? "Обновление программы" : `Обновление модуля «${MODULE_LABEL[r.module]}»`}: ${r.title}`,
+        body: r.items.map((i) => `• ${i}`).join("\n"),
+        link: `/whats-new#v-${r.version}`,
+      })),
+    );
+    if (rows.length) await tx.insert(schema.notifications).values(rows);
     await tx
       .insert(schema.settings)
       .values({ key: KEY, value: CHANGELOG[0].version })

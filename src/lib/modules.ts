@@ -1,5 +1,6 @@
 export const MODULE_KEYS = ["purchases", "stock", "warehouse", "users", "settings"] as const;
 export type ModuleKey = (typeof MODULE_KEYS)[number];
+export const MODULE_LABEL: Record<ModuleKey, string> = { purchases: "Закупки", stock: "Остатки", warehouse: "Склады", users: "Пользователи", settings: "Настройки" };
 
 /** Страницы без своего модуля: открываются в том, где человек сейчас. Модуль — в адресе: ?module=warehouse */
 const SHARED = ["/notifications", "/whats-new", "/profile"];
