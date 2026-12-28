@@ -1,14 +1,14 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import clsx from "clsx";
+import { moduleOf, withModule, type ModuleKey } from "@/lib/modules";
 import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard, Undo2, FileUp, FileSignature, BookMarked, History, Trash2, PackagePlus } from "lucide-react";
 
 const icons = { new: PackagePlus, home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard, returns: Undo2, upload: FileUp, contract: FileSignature, refs: BookMarked, history: History, trash: Trash2 };
 export type NavItem = { href: string; label: string; icon: keyof typeof icons; badge?: number; badgeTone?: "red" };
 
-/** Модули программы. Новый модуль: добавить сюда, его меню — в layout.tsx, право доступа — в permissions.ts */
-export type ModuleKey = "purchases" | "stock" | "warehouse" | "users" | "settings";
+/** Модули программы. Новый модуль: добавить сюда и в src/lib/modules.ts, его меню — в layout.tsx, право доступа — в permissions.ts */
 const MODULES: { key: ModuleKey; href: string; label: string; icon: keyof typeof icons }[] = [
   { key: "purchases", href: "/", label: "Закупки", icon: "cart" },
   { key: "stock", href: "/stock", label: "Остатки", icon: "boxes" },
@@ -16,11 +16,20 @@ const MODULES: { key: ModuleKey; href: string; label: string; icon: keyof typeof
   { key: "users", href: "/users", label: "Пользо\u00adватели", icon: "users" }, // мягкий перенос: в полосе справа не помещается
   { key: "settings", href: "/settings", label: "Настройки", icon: "settings" },
 ];
-const moduleOf = (path: string): ModuleKey => (["stock", "warehouse", "users", "settings"] as const).find((m) => path === `/${m}` || path.startsWith(`/${m}/`)) ?? "purchases";
+/** Модуль, в котором человек сейчас */
+function useModule(): ModuleKey {
+  const param = useSearchParams().get("module");
+  return moduleOf(usePathname(), param);
+}
+
+/** Ссылка на общую страницу (уведомления, профиль): меню остаётся от текущего модуля */
+export function ModuleLink({ href, ...props }: Omit<React.ComponentProps<typeof Link>, "href"> & { href: string }) {
+  return <Link href={withModule(href, useModule())} {...props} />;
+}
 
 /** Переключатель модулей: полоса справа, на телефоне — кнопки над меню. Один модуль — переключать нечего */
 export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMenu?: boolean }) {
-  const current = moduleOf(usePathname());
+  const current = useModule();
   const list = MODULES.filter((m) => allowed.includes(m.key));
   if (list.length < 2) return null;
   return (
@@ -52,7 +61,7 @@ export function ModuleSwitcher({ allowed, inMenu }: { allowed: ModuleKey[]; inMe
 
 /** Показывает содержимое только в своём модуле */
 export function InModule({ module, children }: { module: ModuleKey; children: React.ReactNode }) {
-  return moduleOf(usePathname()) === module ? <>{children}</> : null;
+  return useModule() === module ? <>{children}</> : null;
 }
 
 /** Показывает содержимое только на одной странице — первой в меню модуля */

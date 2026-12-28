@@ -1,10 +1,10 @@
-import Link from "next/link";
 import { desc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { isWarehouseRole } from "@/lib/permissions";
 import { fmtDateTime } from "@/lib/format";
 import { markNotificationsRead } from "@/app/actions/common";
+import { ModuleLink } from "../nav";
 import { Card, Empty, PageHeader, cn, btnClass } from "@/components/ui";
 
 export const metadata = { title: "Уведомления" };
@@ -18,7 +18,7 @@ export default async function Notifications() {
         title="Уведомления"
         actions={
           <>
-            {!isWarehouseRole(u.role) && <Link href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</Link>}
+            {!isWarehouseRole(u.role) && <ModuleLink href="/whats-new" className={btnClass("ghost", "sm")}>Что нового в программе</ModuleLink>}
             {rows.some((r) => !r.readAt) && <form action={markNotificationsRead}><button className={btnClass("secondary", "sm")}>Отметить все прочитанными</button></form>}
           </>
         }
@@ -29,7 +29,7 @@ export default async function Notifications() {
             {rows.map((n) => (
               <li key={n.id} className={cn("px-4 py-3", !n.readAt && "bg-brand-50/40")}>
                 <div className="text-xs text-slate-500">{fmtDateTime(n.createdAt)}</div>
-                {n.link ? <Link href={n.link} className={cn("text-sm hover:text-brand-700", !n.readAt && "font-semibold")}>{n.title}</Link> : <span className="text-sm">{n.title}</span>}
+                {n.link ? <ModuleLink href={n.link} className={cn("text-sm hover:text-brand-700", !n.readAt && "font-semibold")}>{n.title}</ModuleLink> : <span className="text-sm">{n.title}</span>}
                 {n.body && <div className="whitespace-pre-line text-sm text-slate-600">{n.body}</div>}
               </li>
             ))}

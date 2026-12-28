@@ -1,15 +1,17 @@
 import { requireUser } from "@/lib/auth";
 import { CHANGELOG } from "@/lib/changelog";
 import { fmtDate } from "@/lib/format";
+import { moduleOf, withModule } from "@/lib/modules";
 import { Card, Empty, PageHeader } from "@/components/ui";
 
 export const metadata = { title: "Что нового" };
 
-export default async function WhatsNew() {
+export default async function WhatsNew({ searchParams }: { searchParams: Promise<{ module?: string }> }) {
   await requireUser();
+  const module = moduleOf("/whats-new", (await searchParams).module);
   return (
     <>
-      <PageHeader title="Что нового" subtitle="Обновления программы, новые сверху" back={{ href: "/notifications", label: "Уведомления" }} />
+      <PageHeader title="Что нового" subtitle="Обновления программы, новые сверху" back={{ href: withModule("/notifications", module), label: "Уведомления" }} />
       {CHANGELOG.length === 0 ? (
         <Card><Empty>Обновлений пока не было</Empty></Card>
       ) : (

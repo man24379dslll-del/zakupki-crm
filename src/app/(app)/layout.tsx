@@ -6,7 +6,8 @@ import { requireUser } from "@/lib/auth";
 import { can, canReviewGoods, isWarehouseRole, PERMS, seesAllContracts, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
-import { InModule, ModuleSwitcher, NavLinks, OnPage, type ModuleKey, type NavItem } from "./nav";
+import { InModule, ModuleLink, ModuleSwitcher, NavLinks, OnPage, type NavItem } from "./nav";
+import type { ModuleKey } from "@/lib/modules";
 import { ensureTaskReminders } from "@/lib/services/reminders";
 import { ensureContractReminders } from "@/lib/services/contracts";
 import { ensureCountReminders } from "@/lib/services/counts";
@@ -138,10 +139,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </>
       )}
       <div className="mt-auto border-t border-slate-100 p-3">
-        <Link href="/profile" className="block rounded-lg px-2 py-1.5 hover:bg-slate-50">
+        <ModuleLink href="/profile" className="block rounded-lg px-2 py-1.5 hover:bg-slate-50">
           <div className="truncate text-sm font-medium text-slate-800">{u.name}</div>
           <div className="text-xs text-slate-500">{ROLE_LABEL[u.role]}</div>
-        </Link>
+        </ModuleLink>
         <form action={logoutAction}>
           <button className="mt-1 w-full rounded-lg px-2 py-1.5 text-left text-sm text-slate-500 hover:bg-slate-50 hover:text-slate-800">Выйти</button>
         </form>
@@ -184,12 +185,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
           </InModule>
         )}
-        <Link href="/notifications" className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100" aria-label="Уведомления">
+        <ModuleLink href="/notifications" className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-100" aria-label="Уведомления">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
           </svg>
           {c.notif > 0 && <span className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-rose-500 px-1 text-center text-[10px] font-semibold leading-4 text-white">{c.notif}</span>}
-        </Link>
+        </ModuleLink>
       </header>
       {ny && <Garland />}
       <main className={`mx-auto max-w-[1400px] px-3 py-5 sm:px-6 print:max-w-none print:p-0 ${rail ? "lg:px-3 2xl:px-6" : ""}`}>
