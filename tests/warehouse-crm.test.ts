@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import ExcelJS from "exceljs";
-import { goodsMatcher, isCancelled, isReturned, isSingle, kitParts, lineKey, packsInName, SENT, statusDay, suggestKit, toOrder, type KitRow } from "../src/lib/warehouse/crm";
+import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, kitParts, lineKey, packsInName, SENT, statusDay, suggestKit, toOrder, type KitRow } from "../src/lib/warehouse/crm";
 import { parseKits } from "../src/lib/warehouse/kits-xlsx";
 
 const LINES = ["Пример", "Пример АКТИВ", "Хвоя", "Хвоя плюс", "Образец"];
@@ -15,6 +15,23 @@ test("набор раскладывается на упаковки", () => {
   assert.deepEqual(short(row({ name: "Пример + Образец 4 уп. + 3 уп.", second: "Образец", secondQty: 3 })), [["Пример", 4], ["Образец", 3]]);
   assert.deepEqual(short(row({ name: "Пример, 30 капсул", type: "Товар", firstQty: null })), [["Пример", 1]]);
   assert.deepEqual(short(row({ name: "Газета №5", type: "Служебный", first: "", firstQty: null })), [["Газета №5", 1]]);
+});
+
+test("стельки делятся по размерам", () => {
+  const name = (size: string) => `Стельки пробные с зонами (пара, р. ${size})`;
+  assert.equal(insoleSize(name("39-42")), "39 42");
+  assert.equal(insoleSize("Стельки пробные ТТ 01-05р. 37"), "37");
+  assert.equal(insoleSize("Стельки пробные, р.41-46"), "41 46");
+  assert.equal(insoleSize("Стельки пробные"), null);
+  assert.equal(insoleSize("Тапки пробные, р.41"), null, "только стельки");
+  const kit = (size: string) => kitParts(row({ name: name(size), type: "Товар", first: "Стельки пробные", firstQty: 1 }), [...LINES, "Стельки пробные"])!;
+  assert.deepEqual(kit("35-38").map((p) => [p.name, p.qty]), [[name("35-38"), 1]]);
+  assert.notEqual(kit("35-38")[0].key, kit("39-42")[0].key);
+  const find = goodsMatcher(["35-38", "39-42"].map((s) => ({ id: s, name: name(s), mark: null, isActive: true })));
+  assert.equal(find(kit("35-38")[0].key), "35-38");
+  assert.equal(find(kit("41-46")[0].key), null, "такого размера на складе нет");
+  const one = goodsMatcher([{ id: "1", name: name("35-38"), mark: null, isActive: true }]);
+  assert.equal(one(lineKey("Стельки пробные с зонами")), null, "без размера не угадываем");
 });
 
 test("набор с более точной линейкой в названии относится к ней", () => {

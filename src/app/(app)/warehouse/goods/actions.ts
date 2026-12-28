@@ -9,8 +9,9 @@ import { fdate, fstr, safe, UserError } from "@/lib/forms";
 import { fmtDate, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import { can, PERMS } from "@/lib/permissions";
-import { addGoods, changeTransfer, listGoods, listTransfers, lockGoods, openTransfer, receiveTransfer, saveGoodsCells, saveTransferCells, transferNo, transferTitle, undoGoodsImport } from "@/lib/services/goods";
+import { addGoods, changeTransfer, getTransfer, listGoods, listTransfers, lockGoods, openTransfer, receiveTransfer, saveGoodsCells, saveTransferCells, transferNo, transferTitle, undoGoodsImport } from "@/lib/services/goods";
 import type { Cell } from "@/lib/services/warehouse";
+import { notifyByPerm } from "@/lib/services/warehouse-notices";
 import { DIRECTION, PARTNERS, type Direction, type GoodsSheet } from "@/lib/warehouse/goods";
 import { GoodsFileError, parseGoodsBlank, parseGoodsList } from "@/lib/warehouse/goods-xlsx";
 import { isDate } from "@/lib/warehouse/month";
@@ -199,6 +200,7 @@ export async function createTransferAction(_: ActionResult, fd: FormData): Promi
     const id = await db.transaction(async (tx) => {
       const [t] = await tx.insert(schema.whTransfers).values({ ...value, createdById: u.id }).returning();
       await logActivity(tx, { userId: u.id, action: "create", entityType: "warehouse", entityId: t.id, summary: `Склад: создано перемещение ${transferTitle(t)}` });
+      await notifyByPerm(tx, PERMS.whGoods, { type: "wh_transfer", title: `Перемещение ${transferTitle(t)}`, body: `Отправлено ${fmtDate(t.sentOn)}. ${t.direction === "in" ? "Когда товар приедет, отметьте приёмку." : "Когда другой склад примет товар, отметьте приёмку."}`, link: `/warehouse/goods/transfers/${t.id}` }, u.id);
       return t.id;
     });
     refresh();
@@ -230,7 +232,12 @@ export async function receiveTransferAction(_: ActionResult, fd: FormData): Prom
   return safe(async () => {
     const u = await need();
     const id = idOf(fd.get("id"));
-    const r = await db.transaction((tx) => receiveTransfer(tx, id, fdate(fd.get("receivedOn")) ?? "", u.id, fd.get("confirm") === "1"));
+    const r = await db.transaction(async (tx) => {
+      const done = await receiveTransfer(tx, id, fdate(fd.get("receivedOn")) ?? "", u.id, fd.get("confirm") === "1");
+      const d = "diff" in done && done.diff ? await getTransfer(id, tx) : null;
+      if (d && "diff" in done) await notifyByPerm(tx, PERMS.whGoods, { type: "wh_transfer_diff", title: `Не сошлось перемещение ${transferTitle(d.t)}`, body: `Пришло не столько, сколько отправили. Товаров с расхождением: ${done.diff}`, link: `/warehouse/goods/transfers/${id}` }, u.id);
+      return done;
+    });
     if ("ask" in r) return { needConfirm: `Не указано, сколько пришло (товаров: ${r.ask.length}):\n${some(r.ask)}\n\nСчитать, что пришло столько же, сколько отправлено?` };
     refresh();
     return { ok: r.diff ? `Принято. Не сошлось товаров: ${r.diff}` : "Принято, всё сошлось" };

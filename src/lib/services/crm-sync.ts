@@ -1,10 +1,10 @@
 import "server-only";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
 import { logActivity } from "@/lib/audit";
 import { addDays, fmtDate, today } from "@/lib/format";
 import { UserError } from "@/lib/forms";
-import { goodsMatcher, isCancelled, isReturned, isSingle, lineKey, SENT, statusDay, type CrmOrder } from "@/lib/warehouse/crm";
+import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, lineKey, SENT, statusDay, type CrmOrder } from "@/lib/warehouse/crm";
 import { cancelledFrom, createdTotals, deliveredOn, OrdersApiError, ordersConfig, returnedOn, returnedTotals, sentOn, statusHistory, type OrdersConfig, type Total } from "@/lib/warehouse/crm-api";
 import type { Kit } from "@/lib/warehouse/kits-xlsx";
 import { isDate } from "@/lib/warehouse/month";
@@ -113,6 +113,21 @@ export async function autoLink(tx: Tx) {
   return rows.length;
 }
 
+/** Стельки, записанные раньше одной линейкой на все размеры, делит по размерам. Состав, указанный человеком, не меняет */
+async function splitInsoles(tx: Tx) {
+  const rows = await tx.select({ id: P.id, name: P.name, key: PARTS.key }).from(P).innerJoin(PARTS, eq(PARTS.productId, P.id)).where(and(eq(P.manual, false), sql`${P.name} LIKE '%тельк%'`));
+  for (const r of rows) {
+    if (!insoleSize(r.name) || !isSingle(r.name) || r.key === lineKey(r.name)) continue;
+    await tx.update(PARTS).set({ key: lineKey(r.name), name: r.name }).where(and(eq(PARTS.productId, r.id), eq(PARTS.key, r.key)));
+  }
+}
+const tidy = () =>
+  db.transaction(async (tx) => {
+    await lock(tx);
+    await splitInsoles(tx);
+    await autoLink(tx);
+  });
+
 // ---------- чтение из СРМ ----------
 async function knownIds(ids: number[]) {
   const out = new Set<number>();
@@ -220,7 +235,7 @@ export function syncCrm(): Promise<void> {
         await check(cfg, [addDays(s.checked, 1), addDays(now, -MAX_DAYS)].sort()[1], yesterday, s.first);
         s.checked = yesterday;
       }
-      await db.transaction(autoLink);
+      await tidy();
       s.at = new Date().toISOString();
       await putSetting(db, SYNC, s);
       await readHistory(cfg, s, addDays(now, -WINDOW));
@@ -250,7 +265,8 @@ export function startCrmWorker() {
       // причина уже записана в run.error и видна на странице
     }
   };
-  setTimeout(tick, 20_000);
+  // после обновления программы разбор товаров исправляется сразу, не дожидаясь чтения заказов
+  setTimeout(() => void tidy().catch((e) => console.error("[склад] разбор товаров СРМ:", e)).then(tick), 20_000);
   timer.__crmTimer = setInterval(tick, 5 * 60 * 1000);
 }
 

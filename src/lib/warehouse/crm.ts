@@ -13,8 +13,15 @@ export interface Part {
 
 /** Буквы и цифры через один пробел: регистр, ё, кавычки, дефисы и знаки не важны */
 export const plainKey = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/ё/g, "е").replace(/[^0-9a-zа-я]+/g, " ").trim();
+const SIZE = /(?<![а-яё])р(?:азмер)?\.?\s*(\d{2}(?:\s*[-–/]\s*\d{2})?)(?!\d)/i;
+/** Размер стелек: «(пара, р. 39-42)» → «39 42». Стельки каждого размера — отдельный товар склада; у остальных товаров — null */
+export const insoleSize = (s: string | null | undefined) => (/стельк/i.test(s ?? "") ? plainKey(s!.match(SIZE)?.[1]) || null : null);
 /** Ключ линейки: без фасовки после запятой и без формы выпуска в конце. «Амокардин, 30 капсул» и «Амокардин капсулы» — одно */
-export const lineKey = (s: string | null | undefined) => plainKey((s ?? "").split(",")[0]).replace(/ (эликсир|капсулы|аппарат|фитосвечи|60 капс|новый)$/, "");
+export function lineKey(s: string | null | undefined): string {
+  const size = insoleSize(s);
+  if (size) return `${plainKey(s!.replace(SIZE, " ").split(",")[0])} р ${size}`;
+  return plainKey((s ?? "").split(",")[0]).replace(/ (эликсир|капсулы|аппарат|фитосвечи|60 капс|новый)$/, "");
+}
 const has = (text: string, word: string) => ` ${text} `.includes(` ${word} `);
 
 /** «… 4 уп.», «(4 уп)» — сколько упаковок написано в названии; несколько чисел или ни одного — null */
@@ -41,6 +48,8 @@ export interface KitRow {
 export function kitParts(r: KitRow, lines: string[]): Part[] | null {
   const part = (name: string, qty: number): Part => ({ key: lineKey(name), name: name.trim(), qty });
   if (r.type === "Служебный") return [part(r.name, 1)];
+  // в справочнике все размеры стелек записаны одной линейкой, поэтому берём название самого товара
+  if (insoleSize(r.name) && isSingle(r.name) && !r.second) r = { ...r, first: r.name };
   if (!r.first || !lineKey(r.first) || /ошибка/i.test(r.name)) return null;
   const named = packsInName(r.name);
   const qty = r.firstQty ?? (r.type === "Товар" && named === null ? 1 : null);
@@ -77,6 +86,7 @@ export function goodsMatcher(goods: { id: string; name: string; mark: string | n
   for (const g of goods) {
     if (!g.isActive) continue;
     add(lineKey(g.name), g);
+    if (insoleSize(g.name)) continue;
     add(lineKey(g.name.replace(/\([^)]*\)/g, " ")), g);
     for (const m of g.name.split(",")[0].matchAll(/\(([^)]+)\)/g)) add(lineKey(m[1]), g);
   }
