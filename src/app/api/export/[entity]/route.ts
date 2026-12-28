@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getCurrentUser } from "@/lib/auth";
 import { can, isWarehouseRole, PERMS } from "@/lib/permissions";
-import { listOrders, orderScope } from "@/lib/services/orders";
+import { listOrders, orderLines, orderScope } from "@/lib/services/orders";
 import { orderFilters, orderSort } from "@/lib/services/order-filters";
 import { supplierList } from "@/lib/services/suppliers";
 import { allProductsAvg } from "@/lib/services/prices";
@@ -24,7 +24,24 @@ export async function GET(req: Request, { params }: { params: Promise<{ entity: 
 
   if (entity === "orders") {
     const rows = await listOrders(u, { where: await orderFilters(sp), orderBy: orderSort(sp), limit: 20000 });
+    const lines = Map.groupBy(await orderLines(rows.map((r) => r.id), q("product") || undefined), (l) => l.order_id);
+    const active = ["SENT", "CONFIRMED", "AWAITING", "PARTIAL"];
+    // Оплаты и долги — только на листе «Заказы»: они относятся к заказу целиком, в строках товаров задвоились бы
     const buf = await buildXlsx([{
+      name: "По товарам",
+      columns: [
+        { header: "№", key: "no" }, { header: "Дата", key: "order_date", fmt: "date" }, { header: "Поставщик", key: "supplier_name", width: 36 }, { header: "Счёт", key: "invoice_number" },
+        { header: "Юрлицо", key: "legal_entity_name", width: 30 }, { header: "Направление", key: "direction_name" }, { header: "Закупщик", key: "buyer_name", width: 20 },
+        { header: "Товар", key: "product", width: 44 }, { header: "Ед.", key: "unit" }, { header: "Кол-во", key: "qty", fmt: "qty" }, { header: "Цена", key: "price", fmt: "price" }, { header: "Сумма", key: "amount", fmt: "money" },
+        { header: "Поставлено", key: "delivered", fmt: "qty" }, { header: "Сумма отгрузок", key: "delivered_amount", fmt: "money" }, { header: "Остаток", key: "remaining", fmt: "qty" }, { header: "Остаток не ждём", key: "closed_label" },
+        { header: "План. поставка", key: "due_date", fmt: "date" }, { header: "Просрочен", key: "late" }, { header: "Статус заказа", key: "status_label", width: 22 },
+      ],
+      rows: rows.flatMap((r) => (lines.get(r.id) ?? []).map((l) => ({
+        ...l, no: orderNo(r.number), order_date: r.order_date, supplier_name: r.supplier_name, invoice_number: r.invoice_number, legal_entity_name: r.legal_entity_name, buyer_name: r.buyer_name,
+        direction_name: l.direction_name ?? r.direction_name, status_label: ORDER_STATUS_LABEL[r.status], closed_label: l.is_closed ? "да" : "",
+        late: active.includes(r.status) && Number(l.remaining) > 0 && l.due_date && l.due_date < d ? "да" : "",
+      }))),
+    }, {
       name: "Заказы",
       columns: [
         { header: "№", key: "no" }, { header: "Дата", key: "order_date", fmt: "date" }, { header: "Поставщик", key: "supplier_name", width: 36 }, { header: "Счёт", key: "invoice_number" },

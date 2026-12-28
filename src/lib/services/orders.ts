@@ -121,6 +121,38 @@ export async function listOrders(u: SessionUser, p: OrderListParams = {}): Promi
   return res.rows as unknown as OrderRow[];
 }
 
+export interface OrderLineRow {
+  order_id: string;
+  product: string;
+  unit: string | null;
+  direction_name: string | null;
+  qty: string;
+  price: string | null;
+  amount: string | null;
+  delivered: string;
+  delivered_amount: string;
+  remaining: string;
+  due_date: string | null;
+  is_closed: boolean;
+}
+
+/** Позиции заказов для выгрузки в Excel. Список заказов уже отобран listOrders: права и фильтры — там. */
+export async function orderLines(orderIds: string[], productId?: string): Promise<OrderLineRow[]> {
+  if (!orderIds.length) return [];
+  const res = await db.execute(sql`
+    WITH ${ITEM_STATS}
+    SELECT i.order_id, pr.name AS product, pr.unit, dir.name AS direction_name, i.qty, i.price, i.qty * i.price AS amount,
+      i.delivered, i.delivered_amount, CASE WHEN i.is_closed THEN 0 ELSE GREATEST(i.qty - i.delivered, 0) END AS remaining,
+      i.due_date, i.is_closed
+    FROM item_stats i
+    JOIN purchase_order_items poi ON poi.id = i.id
+    JOIN products pr ON pr.id = i.product_id
+    LEFT JOIN directions dir ON dir.id = poi.direction_id
+    WHERE i.order_id IN (${sql.join(orderIds.map((id) => sql`${id}`), sql`, `)}) ${productId ? sql`AND i.product_id = ${productId}` : sql``}
+    ORDER BY poi.sort_order, pr.name`);
+  return res.rows as unknown as OrderLineRow[];
+}
+
 /** Доступ к конкретному заказу: закупщик — только к своим (если нет права «видеть все») */
 export async function assertOrderAccess(u: SessionUser, orderId: string, write = false) {
   const [o] = await db.select().from(schema.purchaseOrders).where(and(eq(schema.purchaseOrders.id, orderId), isNull(schema.purchaseOrders.deletedAt)));
