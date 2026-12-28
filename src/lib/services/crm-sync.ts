@@ -1,16 +1,16 @@
 import "server-only";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db, schema, type Tx } from "@/db";
 import { logActivity } from "@/lib/audit";
 import { addDays, fmtDate, today } from "@/lib/format";
 import { UserError } from "@/lib/forms";
-import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, lineKey, SENT, statusDay, type CrmOrder } from "@/lib/warehouse/crm";
+import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, lineKey, PACK_LINES, packLine, SENT, statusDay, type CrmOrder } from "@/lib/warehouse/crm";
 import { cancelledFrom, createdTotals, deliveredOn, OrdersApiError, ordersConfig, returnedOn, returnedTotals, sentOn, statusHistory, type OrdersConfig, type Total } from "@/lib/warehouse/crm-api";
 import type { Kit } from "@/lib/warehouse/kits-xlsx";
 import { isDate } from "@/lib/warehouse/month";
 import { dayLines, ledger } from "@/lib/warehouse/goods";
 import { byUrgency, daysLeft, lastDays, limits, perDay, readStockDays, stockState, trend, WEEK, WINDOW, type StockDays } from "@/lib/warehouse/need";
-import { balancesAt, comingNow, CRM_START, crmStart, goodsHistory, listGoods, lockGoods, turnover } from "./goods";
+import { addGoods, balancesAt, comingNow, CRM_START, crmStart, goodsHistory, listGoods, lockGoods, turnover } from "./goods";
 
 /**
  * Отправки и возвраты склада Балашихи из заказов СРМ. Раз в час и по кнопке.
@@ -114,18 +114,19 @@ export async function autoLink(tx: Tx) {
   return rows.length;
 }
 
-/** Стельки, записанные раньше одной линейкой на все размеры, делит по размерам. Состав, указанный человеком, не меняет */
-async function splitInsoles(tx: Tx) {
-  const rows = await tx.select({ id: P.id, name: P.name, key: PARTS.key }).from(P).innerJoin(PARTS, eq(PARTS.productId, P.id)).where(and(eq(P.manual, false), sql`${P.name} LIKE '%тельк%'`));
+/** Справочник загружен раньше, чем появилось деление: размеры стелек и разные упаковки переводим на свои линейки. Указанное человеком не трогаем */
+async function splitLines(tx: Tx) {
+  const rows = await tx.select({ id: P.id, name: P.name, key: PARTS.key }).from(P).innerJoin(PARTS, eq(PARTS.productId, P.id)).where(and(eq(P.manual, false), or(sql`${P.name} LIKE '%тельк%'`, inArray(PARTS.key, PACK_LINES))));
   for (const r of rows) {
-    if (!insoleSize(r.name) || !isSingle(r.name) || r.key === lineKey(r.name)) continue;
-    await tx.update(PARTS).set({ key: lineKey(r.name), name: r.name }).where(and(eq(PARTS.productId, r.id), eq(PARTS.key, r.key)));
+    const line = insoleSize(r.name) && isSingle(r.name) ? r.name : packLine(r.name, r.key);
+    if (!line || r.key === lineKey(line)) continue;
+    await tx.update(PARTS).set({ key: lineKey(line), name: line }).where(and(eq(PARTS.productId, r.id), eq(PARTS.key, r.key)));
   }
 }
 const tidy = () =>
   db.transaction(async (tx) => {
     await lock(tx);
-    await splitInsoles(tx);
+    await splitLines(tx);
     await autoLink(tx);
   });
 
@@ -278,7 +279,7 @@ export async function crmStatus() {
 
 // ---------- что показываем ----------
 /** Связь линейки, действующая в день d.date */
-const LINK_ON = sql.raw(`LEFT JOIN wh_crm_links k ON k.key = p.key AND k.since = (SELECT MAX(x.since) FROM wh_crm_links x WHERE x.key = p.key AND x.since <= d.date)`);
+export const LINK_ON = sql.raw(`LEFT JOIN wh_crm_links k ON k.key = p.key AND k.since = (SELECT MAX(x.since) FROM wh_crm_links x WHERE x.key = p.key AND x.since <= d.date)`);
 
 export interface CrmRow {
   id: string;
@@ -466,6 +467,18 @@ export async function removeLink(tx: Tx, key: string, since: string, userId: str
 }
 
 /** Состав набора вручную; пустой список — «не вести» */
+/** Товара из СРМ ещё нет в списке склада: заводим под тем же названием. from — линейка (key) или товар СРМ (id) */
+export async function addFromCrm(tx: Tx, from: { key: string } | { id: number }, userId: string): Promise<string> {
+  await lock(tx);
+  const [row] = "key" in from ? await tx.select({ name: PARTS.name }).from(PARTS).where(eq(PARTS.key, from.key)).limit(1) : await tx.select({ name: P.name }).from(P).where(eq(P.id, from.id));
+  const name = row?.name.replace(/\s+/g, " ").trim().slice(0, 300);
+  if (!name) throw new UserError("Товар не найден: обновите страницу");
+  const [g] = await addGoods(tx, [{ name }], userId);
+  if (!g) throw new UserError(`«${name}» уже есть в списке товаров. Выберите его в поле, а если там его нет — он скрыт, верните его в «Списке товаров»`);
+  await logActivity(tx, { userId, action: "create", entityType: "warehouse", entityId: g.id, summary: `Склад: добавлен товар ${name}` });
+  return g.id;
+}
+
 export async function saveKit(tx: Tx, id: number, parts: { goodsId: string; qty: number }[], userId: string) {
   await lock(tx);
   const [c] = await tx.select().from(P).where(eq(P.id, id));

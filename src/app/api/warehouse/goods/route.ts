@@ -1,17 +1,18 @@
 import { getCurrentUser } from "@/lib/auth";
 import { can, PERMS } from "@/lib/permissions";
 import { fmtDate, today } from "@/lib/format";
+import { orderDays, orderList } from "@/lib/services/crm-orders";
 import { movement, stockView } from "@/lib/services/crm-sync";
 import { crmStart, getTransfer, listGoods, transferNo, transferTitle } from "@/lib/services/goods";
 import { dayKinds, fieldsOf, lineFields, MOVE_KINDS, MOVES } from "@/lib/warehouse/goods";
 import { goodsBlankXlsx } from "@/lib/warehouse/goods-xlsx";
 import { isDate } from "@/lib/warehouse/month";
 import { buildXlsx, xlsxResponse } from "@/lib/xlsx";
-import { filterRows, filterStock, period, STATE } from "@/app/(app)/warehouse/goods/view";
+import { filterRows, filterStock, orderPeriod, period, STATE } from "@/app/(app)/warehouse/goods/view";
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-/** «Остатки» в Excel, как на странице: ?tab=stock — запас, иначе движение за период; или пустой бланк: ?blank=count|moves&date=, ?blank=transfer&id= */
+/** «Остатки» в Excel, как на странице: ?tab=stock — запас, ?tab=orders — заказы, иначе движение за период; или пустой бланк: ?blank=count|moves&date=, ?blank=transfer&id= */
 export async function GET(req: Request) {
   const u = await getCurrentUser();
   if (!u) return new Response("Требуется вход", { status: 401 });
@@ -47,6 +48,20 @@ export async function GET(req: Request) {
       },
     ]);
     return xlsxResponse(buf, `Запас Балашиха ${today()}.xlsx`);
+  }
+  if (get("tab") === "orders") {
+    const p = orderPeriod(get("from"), get("to"));
+    const [days, list] = await Promise.all([orderDays(p.from, p.to), orderList({ ...p, q: get("q"), kind: get("kind") })]);
+    const n = (header: string, key: string) => ({ header, key, fmt: "qty" as const, width: 20 });
+    const buf = await buildXlsx([
+      {
+        name: "Заказы",
+        columns: [{ header: "Заказ", key: "id", width: 14 }, { header: "День", key: "date", fmt: "date", width: 12 }, { header: "Что", key: "what", width: 14 }, { header: "Штук", key: "qty", fmt: "qty", width: 10 }, { header: "Товар", key: "goods", width: 110 }],
+        rows: list.rows.map((r) => ({ id: r.id, date: r.date, what: r.kind === "shipped" ? "отправлен" : r.cancelled ? "отменён" : "вернулся", qty: r.lines.reduce((a, l) => a + l.qty, 0), goods: r.lines.map((l) => `${l.name} × ${l.qty}`).join(", ") })),
+      },
+      { name: "По дням", columns: [{ header: "День", key: "date", fmt: "date", width: 12 }, n("Заказов отправлено", "shipped"), n("Отправлено, шт.", "shippedQty"), n("Заказов вернулось", "returned"), n("Вернулось, шт.", "returnedQty")], rows: days.map((d) => ({ ...d })) },
+    ]);
+    return xlsxResponse(buf, `Заказы Балашиха ${p.from}—${p.to}.xlsx`);
   }
   const { from, to } = period(get("from"), get("to"));
   const rows = filterRows((await movement(from, to)).rows, { q: get("q"), category: get("category"), channel: get("channel"), show: get("show") });

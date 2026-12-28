@@ -70,7 +70,7 @@ export function morning(was: BellState, m: Morning): { state: BellState; notices
 
   const news = m.unknown.filter((x) => !was.unknown.includes(x.key));
   if (news.length)
-    notices.push({ to: "goods", type: "wh_unknown", title: `Товар из СРМ не связан со складом: ${news.length}`, body: some(news.map((x) => x.name)), link: "/warehouse/goods/crm/links" });
+    notices.push({ to: "goods", type: "wh_unknown", title: `Товар из СРМ не связан со складом: ${news.length}`, body: some(news.map((x) => x.name)), link: "/warehouse/goods/setup" });
 
   return {
     state: {
@@ -91,6 +91,6 @@ export function crmLate(was: BellState, at: string | null, now: Date, text: (at:
   if (late === was.crm) return { state: was, notices: [] };
   return {
     state: { ...was, crm: late },
-    notices: late ? [{ to: "goods", type: "wh_crm", title: "Отправки из СРМ не обновляются", body: `Последнее обновление: ${text(at)}. Причина — в «Остатках», кнопка «Настройка».`, link: "/warehouse/goods/setup" }] : [],
+    notices: late ? [{ to: "goods", type: "wh_crm", title: "Отправки из СРМ не обновляются", body: `Последнее обновление: ${text(at)}. Причина — в «Настройке».`, link: "/warehouse/goods/setup" }] : [],
   };
 }

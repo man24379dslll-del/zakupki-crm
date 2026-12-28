@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requirePagePerm } from "@/lib/auth";
 import { PERMS } from "@/lib/permissions";
 import { fmtDate, fmtQty, today } from "@/lib/format";
-import { ALWAYS, crmLinks, crmUnknown, findKits, getKit, kitsLoaded } from "@/lib/services/crm-sync";
+import { ALWAYS, crmLinks, findKits, getKit, kitsLoaded } from "@/lib/services/crm-sync";
 import { listGoods } from "@/lib/services/goods";
 import { lineKey, plainKey, suggestKit } from "@/lib/warehouse/crm";
 import { Badge, btnClass, Card, Empty, Field, Input, PageHeader, Select, Table, Td, Th } from "@/components/ui";
@@ -12,7 +12,7 @@ import { TestBadge } from "../../../parts";
 import { FileInput } from "../../parts";
 import { removeLinkAction, saveKitAction, saveLinkAction, uploadKitsAction } from "../actions";
 
-export const metadata = { title: "Связь товаров с СРМ" };
+export const metadata = { title: "Все связи товаров с СРМ" };
 const BASE = "/warehouse/goods/crm/links";
 const since = (d: string) => (d === ALWAYS ? "" : `с ${fmtDate(d)}`);
 
@@ -21,7 +21,7 @@ export default async function CrmLinksPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const words = plainKey(qp(sp, "q")).split(" ").filter(Boolean);
   const kitId = Number(qp(sp, "kit"));
-  const [un, lines, goods, loaded, kits, kit] = await Promise.all([crmUnknown(), crmLinks(), listGoods(), kitsLoaded(), words.length ? findKits(words) : [], Number.isInteger(kitId) && kitId > 0 && kitId < 2_147_483_648 ? getKit(kitId) : null]);
+  const [lines, goods, loaded, kits, kit] = await Promise.all([crmLinks(), listGoods(), kitsLoaded(), words.length ? findKits(words) : [], Number.isInteger(kitId) && kitId > 0 && kitId < 2_147_483_648 ? getKit(kitId) : null]);
   const now = today();
   const options = goods.filter((g) => g.isActive).map((g) => ({ value: g.id, label: g.name }));
   const goodsOf = (key: string) => lines.find((l) => l.key === key)?.links.find((x) => x.since <= now)?.goodsId ?? "";
@@ -31,12 +31,13 @@ export default async function CrmLinksPage({ searchParams }: { searchParams: Pro
   const filled = kit ? (kit.parts.length ? kit.parts.map((p) => ({ goodsId: goodsOf(p.key), qty: p.qty })) : hint ? [{ goodsId: goodsOf(lineKey(hint.line)), qty: hint.qty }] : []) : [];
   return (
     <>
-      <PageHeader help="wh-crm-links" back={{ href: "/warehouse/goods/setup", label: "Настройка" }} title={<>Связь товаров<TestBadge /></>} subtitle="С какого товара склада списывать то, что продано в СРМ" />
+      <PageHeader help="wh-crm-links" back={{ href: "/warehouse/goods/setup", label: "Настройка" }} title={<>Все связи<TestBadge /></>} subtitle="Найдите товар или набор из СРМ, чтобы исправить, с чего его списывать" />
 
       {kit && (
         <Card title={`Состав: ${kit.name}`} className="mb-4">
           <ActionForm key={kit.id} action={saveKitAction}>
             <input type="hidden" name="id" value={kit.id} />
+            <input type="hidden" name="back" value="1" />
             {[0, 1].map((i) => (
               <div key={i} className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
                 <Field label={i ? "Второй товар, если есть" : "Товар склада"} className="sm:col-span-3"><Select name={`goods${i + 1}`} searchable options={options} placeholder="Не выбран" defaultValue={filled[i]?.goodsId ?? ""} /></Field>
@@ -77,33 +78,6 @@ export default async function CrmLinksPage({ searchParams }: { searchParams: Pro
               ))}
             </ul>
           )}
-        </Card>
-      )}
-
-      {(un.lines.length > 0 || un.products.length > 0) && (
-        <Card title={`Не узнали: ${un.lines.length + un.products.length}`} pad={false} className="mb-4">
-          <p className="border-b border-slate-100 px-5 py-3 text-sm text-slate-600">Выберите, с какого товара склада списывать. Количество — сколько ушло за последний месяц.</p>
-          <ul className="divide-y divide-slate-100">
-            {un.lines.map((l) => (
-              <li key={l.key} className="grid gap-2 px-5 py-3 lg:grid-cols-2 lg:items-center">
-                <div><span className="font-medium">{l.name}</span> <span className="whitespace-nowrap text-sm text-slate-500">{fmtQty(l.qty)} шт.</span></div>
-                <ActionForm action={saveLinkAction}>
-                  <input type="hidden" name="key" value={l.key} />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="w-full sm:w-auto sm:min-w-56 sm:flex-1"><Select name="goodsId" searchable options={options} placeholder="Выберите товар" defaultValue="" aria-label={`Товар склада для ${l.name}`} /></div>
-                    <SubmitButton size="sm">Связать</SubmitButton>
-                    <SubmitButton size="sm" variant="ghost" name="what" value="skip">Не вести</SubmitButton>
-                  </div>
-                </ActionForm>
-              </li>
-            ))}
-            {un.products.map((p) => (
-              <li key={p.id} className="grid gap-2 px-5 py-3 lg:grid-cols-2 lg:items-center">
-                <div><span className="font-medium">{p.name}</span> <span className="whitespace-nowrap text-sm text-slate-500">{fmtQty(p.qty)} шт.</span></div>
-                <div><Link href={`${BASE}?kit=${p.id}`} className={btnClass("secondary", "sm")}>Указать состав набора</Link></div>
-              </li>
-            ))}
-          </ul>
         </Card>
       )}
 

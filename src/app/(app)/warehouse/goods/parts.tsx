@@ -4,9 +4,9 @@ import { crmStatus, crmUnknown, kitsLoaded } from "@/lib/services/crm-sync";
 import { crmStart, listGoods, loadGoodsSheet, transferNo, type Transfer, type TransferLine } from "@/lib/services/goods";
 import { dayKinds, fieldsOf, lineDiff, MOVES } from "@/lib/warehouse/goods";
 import { isDate, monthOf, weekday } from "@/lib/warehouse/month";
-import { Alert, Badge, btnClass, Card, Empty, inputClass } from "@/components/ui";
+import { Alert, Badge, btnClass, Card, cn, Empty, inputClass } from "@/components/ui";
 import { ActionForm, SubmitButton } from "@/components/client";
-import { qp, type SP } from "@/components/list";
+import { qp, withQuery, type SP } from "@/components/list";
 import { DayPicker } from "../output/day-picker";
 import { Sheet } from "../sheet";
 import { uploadBlankAction } from "./actions";
@@ -26,18 +26,38 @@ export const NoGoods = () => (
   </Empty>
 );
 
-/** Что мешает считать отправки: видно, только когда есть что исправить */
-export async function CrmProblems({ running }: { running?: boolean }) {
+/** Кнопки «Сегодня», «Вчера»… над вкладками с днями */
+export function QuickDays({ sp, from, to }: { sp: SP; from: string; to: string }) {
+  const now = today();
+  const quick = [["Сегодня", now, now], ["Вчера", addDays(now, -1), addDays(now, -1)], ["7 дней", addDays(now, -6), now], ["30 дней", addDays(now, -29), now]] as const;
+  return (
+    <nav aria-label="За какие дни" className="mb-3 flex flex-wrap gap-2">
+      {quick.map(([label, a, b]) => {
+        const on = a === from && b === to;
+        return <Link key={label} href={withQuery("/warehouse/goods", sp, { from: a, to: b, page: null })} scroll={false} aria-current={on || undefined} className={cn("rounded-full border px-3 py-1 text-sm", on ? "border-brand-600 bg-brand-50 font-medium text-brand-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300")}>{label}</Link>;
+      })}
+    </nav>
+  );
+}
+
+/** Что мешает считать отправки: видно, только когда есть что исправить. setup — «Настройка»: там список несвязанных и так на странице */
+export async function CrmProblems({ running, setup }: { running?: boolean; setup?: boolean }) {
   const [st, un, kits] = await Promise.all([crmStatus(), crmUnknown(), kitsLoaded()]);
   const unknown = un.lines.length + un.products.length;
-  const link = (text: string) => <Link href="/warehouse/goods/crm/links" className="font-medium underline">{text}</Link>;
   return (
     <div className="mb-4 space-y-3 empty:hidden">
       {!st.configured && <Alert tone="red">Подключение к заказам СРМ не настроено: на сервере не задан ключ доступа ORDERS_MCP_TOKEN. Его добавляет администратор.</Alert>}
       {running && st.running && <Alert tone="blue">Идёт обновление из СРМ. Числа за последние дни ещё могут измениться, откройте страницу заново через минуту.</Alert>}
       {st.error && !st.running && <Alert tone="red">Последнее обновление из СРМ не удалось: {st.error}. {st.at ? "Показаны прежние данные. " : ""}Программа попробует ещё раз сама.</Alert>}
-      {!kits && <Alert>Не загружен справочник наборов: без него программа не знает, сколько упаковок в наборе. {link("Загрузить")}</Alert>}
-      {kits > 0 && unknown > 0 && <Alert>Товар из СРМ не связан со складом: {unknown}. Его расход не считается, а если не связана часть наборов, расход занижен. {link("Связать")}</Alert>}
+      {!kits && <Alert>Не загружен справочник наборов: без него программа не знает, сколько упаковок в наборе. <Link href="/warehouse/goods/crm/links" className="font-medium underline">Загрузить</Link></Alert>}
+      {!setup && kits > 0 && unknown > 0 && (
+        <Alert>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <span>Товаров из СРМ не связано со складом: {unknown}. Их отправки не считаются.</span>
+            <Link href="/warehouse/goods/setup#link" className={btnClass("primary", "sm")}>Связать товары</Link>
+          </div>
+        </Alert>
+      )}
     </div>
   );
 }

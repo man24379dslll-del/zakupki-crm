@@ -15,6 +15,9 @@ export function period(from: string, to: string) {
   return { from: start, to: end };
 }
 
+/** Вкладка «Заказы»: по умолчанию сегодня */
+export const orderPeriod = (from: string, to: string) => period(from || (to ? "" : today()), to);
+
 /** Одни и те же фильтры для страницы и для Excel */
 export function filterRows<T extends TurnoverRow & { crm: { shipped: number; returned: number } }>(rows: T[], f: { q: string; category: string; channel: string; show: string }) {
   const words = normKey(f.q).split(" ").filter(Boolean);

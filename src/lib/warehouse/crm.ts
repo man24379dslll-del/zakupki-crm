@@ -22,6 +22,19 @@ export function lineKey(s: string | null | undefined): string {
   if (size) return `${plainKey(s!.replace(SIZE, " ").split(",")[0])} р ${size}`;
   return plainKey((s ?? "").split(",")[0]).replace(/ (эликсир|капсулы|аппарат|фитосвечи|60 капс|новый)$/, "");
 }
+/**
+ * Разные упаковки одного товара на складе лежат отдельно (решение заказчика), а в справочнике наборов записаны одной линейкой.
+ * Ключ — линейка справочника, значение — название товара склада по названию набора.
+ */
+const PACKS: Record<string, (name: string) => string | null> = {
+  "морской коллаген": (n) => (/№\s*\d/.test(n) ? `Морской коллаген №${n.match(/№\s*(\d+)/)![1]}` : null),
+  "mi ri ne детокс патчи": (n) => (/коробк/i.test(n) ? "Mi-Ri-Ne ДЕТОКС-патчи 1 КОРОБКА из 5 пар" : /пакетик|лаванд/i.test(n) ? "Mi-Ri-Ne ДЕТОКС-ПАТЧИ для ног с лавандой, 16 г" : null),
+};
+/** В поиске набран номер заказа, а не товар: «32894201», «№ 32894201». Короткие числа — это «№8» или «60» из названия */
+export const orderNumber = (q: string) => q.match(/^\s*№?\s*(\d{5,})\s*$/)?.[1] ?? null;
+export const PACK_LINES = Object.keys(PACKS);
+/** Товар склада для упаковки из названия набора; null — эту линейку по упаковкам не делим */
+export const packLine = (name: string, line: string): string | null => PACKS[lineKey(line)]?.(name) ?? null;
 const has = (text: string, word: string) => ` ${text} `.includes(` ${word} `);
 
 /** «… 4 уп.», «(4 уп)» — сколько упаковок написано в названии; несколько чисел или ни одного — null */
@@ -54,8 +67,10 @@ export function kitParts(r: KitRow, lines: string[]): Part[] | null {
   const named = packsInName(r.name);
   const qty = r.firstQty ?? (r.type === "Товар" && named === null ? 1 : null);
   if (!qty) return null;
-  if (r.second) return r.secondQty && lineKey(r.second) !== lineKey(r.first) ? [part(r.first, qty), part(r.second, r.secondQty)] : null;
+  const pack = packLine(r.name, r.first);
+  if (r.second) return r.secondQty && lineKey(r.second) !== lineKey(r.first) ? [part(pack ?? r.first, qty), part(packLine(r.name, r.second) ?? r.second, r.secondQty)] : null;
   if (named !== null && named !== qty) return null;
+  if (pack) return [part(pack, qty)];
   const text = plainKey(r.name);
   const own = plainKey(r.first);
   // «Амокардин Актив 4 уп.», записанный как «Амокардин»: в названии есть более точная линейка

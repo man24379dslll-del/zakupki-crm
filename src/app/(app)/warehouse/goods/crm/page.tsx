@@ -51,7 +51,7 @@ export default async function CrmPage({ searchParams }: { searchParams: Promise<
                   key={r.id}
                   cols={3}
                   cells={[
-                    <span key="n" className="font-medium">{r.name} {r.state === "none" && <Link href="/warehouse/goods/crm/links"><Badge tone="amber">не связан</Badge></Link>}{r.state === "skip" && <Badge>не ведётся</Badge>}</span>,
+                    <span key="n" className="font-medium">{r.name} {r.state === "none" && <Link href="/warehouse/goods/setup#link"><Badge tone="amber">не связан</Badge></Link>}{r.state === "skip" && <Badge>не ведётся</Badge>}</span>,
                     r.shipped ? fmtQty(r.shipped) : "—",
                     r.returned ? fmtQty(r.returned) : "—",
                   ]}

@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { AccessError, getCurrentUser } from "@/lib/auth";
 import { fdate, fstr, safe, UserError } from "@/lib/forms";
 import { can, PERMS } from "@/lib/permissions";
-import { ALWAYS, removeLink, saveKit, saveKits, saveLink, saveStockDays, setCrmStart, syncCrm } from "@/lib/services/crm-sync";
+import { addFromCrm, ALWAYS, removeLink, saveKit, saveKits, saveLink, saveStockDays, setCrmStart, syncCrm } from "@/lib/services/crm-sync";
 import { OrdersApiError } from "@/lib/warehouse/crm-api";
 import { GoodsFileError } from "@/lib/warehouse/goods-xlsx";
 import { parseKits } from "@/lib/warehouse/kits-xlsx";
@@ -14,6 +14,7 @@ import type { ActionResult } from "@/components/client";
 
 const UUID = /^[0-9a-f-]{36}$/;
 const LINKS = "/warehouse/goods/crm/links";
+const PICK = "Выберите товар в поле. Если его нет в списке, нажмите «Новый товар»";
 
 async function need() {
   const u = await getCurrentUser();
@@ -87,16 +88,16 @@ export async function uploadKitsAction(_: ActionResult, fd: FormData): Promise<A
   });
 }
 
-/** Линейка → товар склада. Кнопка «Не вести» — товар есть в заказах, но склад его не считает */
+/** Линейка → товар склада. «Новый товар» — его ещё нет в списке склада, «Не вести» — склад его не считает */
 export async function saveLinkAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
     const u = await need();
     const key = fstr(fd.get("key"));
     if (!key) throw new UserError("Товар не найден: обновите страницу");
-    const skip = fd.get("what") === "skip";
+    const what = fd.get("what");
     const goodsId = goodsOf(fd.get("goodsId"));
-    if (!skip && !goodsId) throw new UserError("Выберите товар склада");
-    await db.transaction((tx) => saveLink(tx, key, skip ? null : goodsId, fdate(fd.get("since")) ?? ALWAYS, u.id));
+    if (what !== "skip" && what !== "new" && !goodsId) throw new UserError(PICK);
+    await db.transaction(async (tx) => saveLink(tx, key, what === "skip" ? null : what === "new" ? await addFromCrm(tx, { key }, u.id) : goodsId, fdate(fd.get("since")) ?? ALWAYS, u.id));
     refresh();
     if (fd.get("back") === "1") redirect(LINKS);
     return { ok: "Сохранено" };
@@ -118,7 +119,8 @@ export async function saveKitAction(_: ActionResult, fd: FormData): Promise<Acti
     const id = Number(fd.get("id"));
     if (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647) throw new UserError("Набор не найден");
     const parts: { goodsId: string; qty: number }[] = [];
-    if (fd.get("what") !== "skip") {
+    const what = fd.get("what");
+    if (what !== "skip" && what !== "new") {
       for (const i of [1, 2]) {
         const goodsId = goodsOf(fd.get(`goods${i}`));
         if (!goodsId) continue;
@@ -126,10 +128,11 @@ export async function saveKitAction(_: ActionResult, fd: FormData): Promise<Acti
         if (!Number.isInteger(qty) || qty < 1 || qty > 100) throw new UserError("Количество упаковок: целое число от 1 до 100");
         parts.push({ goodsId, qty });
       }
-      if (!parts.length) throw new UserError("Выберите товар склада");
+      if (!parts.length) throw new UserError(PICK);
     }
-    await db.transaction((tx) => saveKit(tx, id, parts, u.id));
+    await db.transaction(async (tx) => saveKit(tx, id, what === "new" ? [{ goodsId: await addFromCrm(tx, { id }, u.id), qty: 1 }] : parts, u.id));
     refresh();
-    redirect(LINKS);
+    if (fd.get("back") === "1") redirect(LINKS);
+    return { ok: "Сохранено" };
   });
 }

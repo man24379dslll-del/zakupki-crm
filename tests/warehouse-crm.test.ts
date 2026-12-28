@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import ExcelJS from "exceljs";
-import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, kitParts, lineKey, packsInName, SENT, statusDay, suggestKit, toOrder, type KitRow } from "../src/lib/warehouse/crm";
+import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, kitParts, lineKey, orderNumber, packLine, packsInName, SENT, statusDay, suggestKit, toOrder, type KitRow } from "../src/lib/warehouse/crm";
 import { parseKits } from "../src/lib/warehouse/kits-xlsx";
 
 const LINES = ["Пример", "Пример АКТИВ", "Хвоя", "Хвоя плюс", "Образец"];
@@ -104,4 +104,27 @@ test("настоящий справочник наборов", { skip: !process.
   assert.ok(kits.length > 2000 && bad.length < 60, `${kits.length} / ${bad.length}`);
   for (const k of kits.filter((k) => /^амокардин актив/i.test(k.name))) assert.deepEqual(k.parts!.map((p) => p.key), ["амокардин актив"], k.name);
   if (process.env.SHOW) console.log(kits.length, bad.map((k) => `${k.id} ${k.name}`).join("\n"));
+});
+
+test("разные упаковки — разные товары склада: коллаген и детокс-патчи", () => {
+  const lines = [...LINES, " Морской коллаген", "Mi ri ne детокс патчи"];
+  const kit = (name: string, first: string, firstQty: number) => kitParts(row({ name, type: "Набор", first, firstQty }), lines)?.map((p) => [p.key, p.qty]) ?? null;
+  assert.deepEqual(kit("Морской коллаген №30 ласт колл эффективный 4 уп. + подарок", " Морской коллаген", 4), [["морской коллаген 30", 4]]);
+  assert.deepEqual(kit("Купон Морской коллаген №120 полный 2 уп.", " Морской коллаген", 2), [["морской коллаген 120", 2]]);
+  assert.deepEqual(kit("Морской коллаген базовый 2 уп.", " Морской коллаген", 2), [["морской коллаген", 2]], "упаковка не названа — остаётся общая линейка");
+  const box = lineKey("Mi-Ri-Ne ДЕТОКС-патчи 1 КОРОБКА из 5 пар");
+  const bag = lineKey("Mi-Ri-Ne ДЕТОКС-ПАТЧИ для ног с лавандой, 16 г");
+  assert.notEqual(box, bag);
+  assert.deepEqual(kit("Mi-Ri-Ne ДЕТОКС - патчи эффективный КОРОБКА 2 шт. + подарок", "Mi ri ne детокс патчи", 2), [[box, 2]]);
+  assert.deepEqual(kit("Mi-Ri-Ne Детокс - патчи эффективный 2 уп. (10 фиолет пакетик) + подарок", "Mi ri ne детокс патчи", 2), [[bag, 2]]);
+  assert.deepEqual(kit("Морской коллаген №30 4 уп. + подарок", " Морской коллаген", 3), null, "число упаковок не сходится с названием");
+  assert.equal(packLine("VitaMeal, морской коллаген базовый 2 уп.", "Vitameal"), null, "другая линейка");
+});
+
+test("поиск заказа по номеру не путается с названием товара", () => {
+  assert.equal(orderNumber(" № 32894201 "), "32894201");
+  assert.equal(orderNumber("328942"), "328942", "начало номера");
+  assert.equal(orderNumber("60"), null);
+  assert.equal(orderNumber("№8"), null);
+  assert.equal(orderNumber("Пример 32894201"), null);
 });

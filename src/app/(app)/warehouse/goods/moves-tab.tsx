@@ -1,11 +1,10 @@
-import Link from "next/link";
-import { addDays, fmtDate, fmtQty, today } from "@/lib/format";
+import { fmtDate, fmtQty, today } from "@/lib/format";
 import { movement } from "@/lib/services/crm-sync";
 import { MOVE_KINDS, MOVES, type MoveKind } from "@/lib/warehouse/goods";
-import { Card, cn, Empty, Input, Stat, Table, Td, Th } from "@/components/ui";
-import { FilterBar, FSelect, qp, SearchInput, withQuery, type SP } from "@/components/list";
+import { Card, Empty, Input, Stat, Table, Td, Th } from "@/components/ui";
+import { FilterBar, FSelect, qp, SearchInput, type SP } from "@/components/list";
 import { GoodsRow } from "./goods-row";
-import { Mark, NoGoods, Qty } from "./parts";
+import { Mark, NoGoods, Qty, QuickDays } from "./parts";
 import { filterRows, period, SHOW } from "./view";
 
 const BASE = "/warehouse/goods?tab=moves";
@@ -31,7 +30,6 @@ export async function MovesTab({ sp }: { sp: SP }) {
     ...(separate ? [{ label: "Отправлено по СРМ", of: (r: Row) => r.crm.shipped }, { label: "Вернулось по СРМ", of: (r: Row) => r.crm.returned }] : []),
   ];
   const now = today();
-  const quick = [["Сегодня", now, now], ["Вчера", addDays(now, -1), addDays(now, -1)], ["7 дней", addDays(now, -6), now], ["30 дней", addDays(now, -29), now]] as const;
   return (
     <>
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -40,12 +38,7 @@ export async function MovesTab({ sp }: { sp: SP }) {
         <Stat label="Пришло, шт." value={fmtQty(sum((r) => r.moves.income))} sub="с РЦ и других складов" />
         <Stat label="Остаток, шт." value={fmtQty(sum((r) => r.end.good))} sub={`на конец дня ${fmtDate(to)}`} />
       </div>
-      <nav aria-label="За какие дни" className="mb-3 flex flex-wrap gap-2">
-        {quick.map(([label, a, b]) => {
-          const on = a === from && b === to;
-          return <Link key={label} href={withQuery("/warehouse/goods", sp, { from: a, to: b })} scroll={false} aria-current={on || undefined} className={cn("rounded-full border px-3 py-1 text-sm", on ? "border-brand-600 bg-brand-50 font-medium text-brand-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300")}>{label}</Link>;
-        })}
-      </nav>
+      <QuickDays sp={sp} from={from} to={to} />
       <FilterBar base={BASE} sp={sp} keep={["tab"]}>
         <SearchInput sp={sp} placeholder="Товар…" />
         <FSelect name="category" sp={sp} options={opts("category")} placeholder="Все категории" />

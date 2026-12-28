@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { fmtDate, fmtQty } from "@/lib/format";
+import { addDays, fmtDate, fmtQty, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
+import { ordersNow } from "@/lib/services/crm-orders";
 import { stockView, type StockRow } from "@/lib/services/crm-sync";
 import { WINDOW } from "@/lib/warehouse/need";
 import { Alert, Badge, Card, cn, Empty, Stat, Table, Th } from "@/components/ui";
@@ -18,7 +19,8 @@ const Left = ({ r }: { r: StockRow }) => (
 
 /** Вкладка «Запас»: чего не хватает и что лежит лишним */
 export async function StockTab({ sp }: { sp: SP }) {
-  const d = await stockView();
+  const now = today();
+  const [d, orders] = await Promise.all([stockView(), ordersNow(now, addDays(now, -1))]);
   if (!d.active && !d.rows.length) return <Card pad={false}><NoGoods /></Card>;
   const show = qp(sp, "show");
   const f = { q: qp(sp, "q"), category: qp(sp, "category") };
@@ -35,7 +37,12 @@ export async function StockTab({ sp }: { sp: SP }) {
         {d.uncounted > 0 && <Alert>Ещё не считали: {d.uncounted} из {d.active}. У этих товаров остаток посчитан от нуля и пока неверный. <Link href="/warehouse/goods/count" className="font-medium underline">Внести пересчёт</Link></Alert>}
         {d.month && d.month.days < WINDOW && <Alert tone="blue">Заказы СРМ прочитаны пока за {d.month.days} дн. из {WINDOW}: средний расход ещё неточный.</Alert>}
       </div>
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className={cn("mb-4 grid grid-cols-2 gap-3", orders ? "lg:grid-cols-5" : "lg:grid-cols-4")}>
+        {orders && (
+          <div className="col-span-2 lg:col-span-1">
+            <Stat label="Заказов ушло сегодня" value={fmtQty(orders.today.shipped)} sub={`вернулось ${fmtQty(orders.today.returned)}${orders.yesterday ? `, вчера отправлено ${fmtQty(orders.yesterday.shipped)}` : ""}`} href="/warehouse/goods?tab=orders" />
+          </div>
+        )}
         <Stat label="Остаток, шт." value={fmtQty(sum((r) => r.good ?? 0))} sub="годный товар в таблице ниже" />
         <Stat label="Уходит в день, шт." value={d.month ? perDayText(sum((r) => r.avg.net)) : "—"} sub={d.month ? `в среднем, ${fmtDate(d.month.from).slice(0, 5)} – ${fmtDate(d.month.to).slice(0, 5)}` : "нет данных из СРМ"} />
         <Stat label="Едет к нам, шт." value={fmtQty(sum((r) => r.coming))} href="/warehouse/goods/transfers?status=way" />
