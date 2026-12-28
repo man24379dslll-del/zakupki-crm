@@ -88,6 +88,11 @@ const NormsLink = () => (
     Изменить нормы
   </Link>
 );
+const HowLink = ({ id }: { id: string }) => (
+  <Link href={`/stock/help#${id}`} className="ml-2 text-brand-700 hover:underline">
+    Как это считается
+  </Link>
+);
 
 function Ship({ d, ships, to, made }: { d: StockData; ships: ReturnType<typeof shipmentsInOrder>; to: string; made: Made }) {
   const P = new Map(d.products.map((p) => [p.id, p]));
@@ -98,6 +103,7 @@ function Ship({ d, ships, to, made }: { d: StockData; ships: ReturnType<typeof s
     <>
       <p className="mb-3 text-sm text-slate-600">
         Товар попадает в заявку, если его хватит меньше чем на {wk(d.norms.store.min)} нед., и довозится до {wk(d.norms.store.target)} нед. ХАБ получает и для себя, и для своих складов. <NormsLink />
+        <HowLink id="stock-calc-need" />
       </p>
       {one && (
         <p className="mb-3 text-sm">
@@ -218,6 +224,7 @@ function Scarce({ d }: { d: StockData }) {
         </Table>
         <p className="px-4 py-3 text-xs text-slate-500">
           Первыми получают склады, где товар закончится раньше. Доли считаются по расходу за 14 дней, поштучно. Ожидаемый товар в делёж не входит.
+          <HowLink id="stock-calc-share" />
         </p>
       </div>
     </details>
@@ -232,6 +239,7 @@ function FromHubs({ d, list: all, to, made }: { d: StockData; list: ReturnType<t
     <>
       <p className="mb-3 text-sm text-slate-600">
         Что ХАБы отправляют своим складам. «Отправить» — то, что уже есть на ХАБе, «Позже» — сколько отдать, когда товар придёт на ХАБ. <NormsLink />
+        <HowLink id="stock-calc-need" />
       </p>
       {one && (
         <p className="mb-3 text-sm">
@@ -314,6 +322,7 @@ function Buy({ d, buys }: { d: StockData; buys: StockData["plan"]["products"] })
     <>
       <p className="mb-3 text-sm text-slate-600">
         Товар попадает сюда, если после отправки на склады запаса РЦ хватит меньше чем на {wk(d.norms.buy.min)} нед. продаж всех складов. Закупается до {wk(d.norms.buy.target)} нед. <NormsLink />
+        <HowLink id="stock-calc-buy" />
       </p>
       {unlinked > 0 && (
         <div className="mb-3">

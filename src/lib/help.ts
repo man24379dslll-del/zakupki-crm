@@ -7,7 +7,7 @@
  */
 import { PERMS, type Perm } from "./permissions";
 
-export type HelpBlock = string | { steps: string[] } | { list: string[] } | { img: string; alt: string } | { tip: string } | { warn: string };
+export type HelpBlock = string | { steps: string[] } | { list: string[] } | { img: string; alt: string } | { tip: string } | { warn: string } | { table: { head: string[]; rows: string[][] } };
 
 export interface HelpSection {
   id: string;
@@ -445,5 +445,5 @@ export function visibleHelp(perms: Set<string>, role: string, list = HELP) {
 
 /** Текст раздела для поиска */
 export function helpText(s: HelpSection) {
-  return [s.title, ...s.body.map((b) => (typeof b === "string" ? b : "steps" in b ? b.steps.join(" ") : "list" in b ? b.list.join(" ") : "tip" in b ? b.tip : "warn" in b ? b.warn : b.alt))].join(" ");
+  return [s.title, ...s.body.map((b) => (typeof b === "string" ? b : "steps" in b ? b.steps.join(" ") : "list" in b ? b.list.join(" ") : "tip" in b ? b.tip : "warn" in b ? b.warn : "table" in b ? [b.table.head, ...b.table.rows].flat().join(" ") : b.alt))].join(" ");
 }

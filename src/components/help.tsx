@@ -64,6 +64,21 @@ function Block({ b }: { b: HelpBlock }) {
     );
   if ("tip" in b) return <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-blue-900">💡 {b.tip}</div>;
   if ("warn" in b) return <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">⚠️ {b.warn}</div>;
+  if ("table" in b)
+    return (
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-left text-xs text-slate-500">
+            <tr>{b.table.head.map((x, i) => <th key={i} className="px-3 py-2 font-medium">{x}</th>)}</tr>
+          </thead>
+          <tbody>
+            {b.table.rows.map((r, i) => (
+              <tr key={i} className="border-t border-slate-100 align-top">{r.map((x, k) => <td key={k} className="px-3 py-2">{x}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
   return (
     <a href={`/help/${b.img}.webp`} target="_blank" className="block">
       {/* eslint-disable-next-line @next/next/no-img-element */}

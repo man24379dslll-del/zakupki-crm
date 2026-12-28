@@ -257,3 +257,45 @@ test("таблица «товары × склады»: столбцы по ХА�
   assert.deepEqual(h.rows[0].cells.at(-1), { v: 40, tone: null });
   assert.deepEqual(h.rows[1].cells[3], { v: 1000000, tone: null }, "газета без цвета, даже с продажами");
 });
+
+test("примеры из инструкции «Как всё считается» — те же числа, что даёт расчёт", async () => {
+  const { STOCK_HELP } = await import("../src/lib/help-stock");
+  const { helpText } = await import("../src/lib/help");
+  const { compare } = await import("../src/lib/stock/count");
+  const says = (id: string, ...parts: string[]) => {
+    const t = helpText(STOCK_HELP.find((s) => s.id === id)!);
+    for (const p of parts) assert.ok(t.includes(p), `${id}: нет «${p}»`);
+  };
+  const one = (r: ReturnType<typeof buildPlan>, id: string) => r.shipments.find((s) => s.warehouseId === id)!.lines[0];
+  // расход
+  const s = "Склад";
+  const r = buildStock([{ name_store: s, name_product_stock: "Т", balance: 1 }], [], [{ name_store: s, name_product_stock: "Т", id_type_doc: "complect", income: 0, outcome: 90 }], 3, () => 0.7);
+  assert.ok(Math.abs(r.warehouses[0].items[0].avgDaily - 21) < 1e-9);
+  assert.equal(Math.round((60 * 80) / 70), 69);
+  says("stock-calc-sales", "= 21 шт. в день", "147 в неделю", "около 69%");
+  // сколько нужно складу и ХАБу
+  const W = [wh("rc", "RC"), wh("hub", "HUB"), wh("a", "STORE", "hub"), wh("d", "STORE"), wh("e", "STORE"), wh("f", "STORE")];
+  let l = one(buildPlan([row("rc", 5000, 0), row("d", 50, 6, 20)], W, [pr(54)], DEFAULT_NORMS), "d");
+  assert.deepEqual([l.stock, Math.round(l.weeks! * 10) / 10, l.need, l.ship], [70, 1.7, 56, 108]);
+  says("stock-calc-need", "1,7 недели", "это 56 шт.", "2 коробки — 108 шт.");
+  l = one(buildPlan([row("rc", 5000, 0), row("hub", 200, 10), row("a", 5, 5)], W, [pr(54)], DEFAULT_NORMS), "hub");
+  assert.deepEqual([l.stores[0].need, l.need, l.ship], [100, 110, 3 * 54]);
+  says("stock-calc-need", "210 − 100 = 110 шт.", "3 коробки по 54");
+  // делёж
+  let p = buildPlan([row("rc", 27, 0), row("d", 1, 1), row("e", 8, 1), row("f", 12, 1)], W, [pr(54)], DEFAULT_NORMS);
+  assert.deepEqual(["d", "e", "f"].map((x) => [one(p, x).need, one(p, x).ship]), [[20, 15], [13, 8], [9, 4]]);
+  assert.equal(Math.round(p.products[0].evenWeeks! * 10) / 10, 2.3);
+  says("stock-calc-share", "Первый 1 20 15 16", "Второй 8 13 8 16", "Третий 12 9 4 16", "2,3 недели");
+  p = buildPlan([row("rc", 10, 0), row("d", 7, 1), row("e", 15, 1)], W, [pr()], DEFAULT_NORMS);
+  assert.deepEqual([one(p, "d").need, one(p, "d").ship, p.products[0].held], [14, 9, 1]);
+  says("stock-calc-share", "ему нужно 14", "Первый получит 9, а 1 шт. останется");
+  // закупка
+  const b = buildPlan([row("rc", 1500, 0), row("d", 3000, 100)], W, [pr(54, 500)], DEFAULT_NORMS).products[0];
+  assert.deepEqual([b.shipped, Math.round(b.weeks! * 10) / 10, b.buy], [0, 2.9, 67 * 54]);
+  says("stock-calc-buy", "2,9 недели", "67 коробок, 3 618 шт.");
+  // инвентаризация
+  const line = (id: string, book: number, counted: number, cost: number) => ({ id, productId: null, name: id, book, cost, counted, recounted: null, defect: 0, isExtra: false });
+  const c = compare([line("x", 120, 112, 90), line("y", 10, 15, 90)], [{ shortLineId: "x", surplusLineId: "y", qty: 5 }]).rows[0];
+  assert.deepEqual([c.diff, c.shortage, c.shortageSum], [-8, 3, 270]);
+  says("stock-calc-count", "недостача 8 шт.", "недостача 3 шт.", "270 ₽");
+});
