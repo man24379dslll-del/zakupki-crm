@@ -269,7 +269,7 @@ test("примеры из инструкции «Как всё считаетс�
   const one = (r: ReturnType<typeof buildPlan>, id: string) => r.shipments.find((s) => s.warehouseId === id)!.lines[0];
   // расход
   const s = "Склад";
-  const r = buildStock([{ name_store: s, name_product_stock: "Т", balance: 1 }], [], [{ name_store: s, name_product_stock: "Т", id_type_doc: "complect", income: 0, outcome: 90 }], 3, () => 0.7);
+  const r = buildStock([{ name_store: s, name_product_stock: "Т", balance: 1 }], [], [{ name_store: s, name_product_stock: "Т", id_type_doc: "complect", income: 0, outcome: 420 }], 14, () => 0.7);
   assert.ok(Math.abs(r.warehouses[0].items[0].avgDaily - 21) < 1e-9);
   assert.equal(Math.round((60 * 80) / 70), 69);
   says("stock-calc-sales", "= 21 шт. в день", "147 в неделю", "около 69%");

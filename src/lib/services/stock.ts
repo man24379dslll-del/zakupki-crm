@@ -21,7 +21,7 @@ export async function loadNorms(): Promise<Norms> {
 }
 
 /** За сколько дней брать продажи для среднего расхода; хранится рядом с нормами */
-export const DEFAULT_SALES_DAYS = 3;
+export const DEFAULT_SALES_DAYS = 14;
 export async function loadSalesDays(): Promise<number> {
   const [r] = await db.select().from(schema.settings).where(eq(schema.settings.key, NORMS_KEY));
   const v = Number((r?.value as { salesDays?: number } | undefined)?.salesDays);
