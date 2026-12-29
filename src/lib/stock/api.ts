@@ -16,6 +16,13 @@ export const LONG_DAYS = 14;
 /** через этот склад товар только едет: заводится с пометкой «не учитывать», в заявки не входит, виден только в таблице */
 export const isTransitStore = (name: string) => /транзит/i.test(name);
 
+/**
+ * У газет и купонов в СРМ стоит условный остаток, бывает и сто триллионов: такое число не помещается в столбец базы,
+ * и из-за одной строки не сохранялись остатки по всем складам. Больше миллиарда — просто «очень много».
+ */
+export const MAX_QTY = 999_999_999;
+export const capQty = (v: number) => Math.max(-MAX_QTY, Math.min(MAX_QTY, v));
+
 /** Остатки по складам в общем виде: из них считаются заявки */
 export interface StockReport {
   /** за сколько дней продаж посчитан средний расход */
@@ -132,6 +139,13 @@ export function buildStock(balance: ApiBalance[], transfers: ApiTransfer[], move
   };
   for (const [i, q] of sold(moves)) i.avgDaily = q / days;
   if (long) for (const [i, q] of sold(long)) i.avgLong = q / LONG_DAYS;
+  for (const s of stores.values())
+    for (const i of s.items.values()) {
+      i.qty = capQty(i.qty);
+      i.inTransit = capQty(i.inTransit);
+      i.avgDaily = capQty(i.avgDaily);
+      if (i.avgLong !== undefined) i.avgLong = capQty(i.avgLong);
+    }
   return {
     salesDays: days,
     warehouses: [...stores.values()].map((s) => ({

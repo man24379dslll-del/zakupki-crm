@@ -3,7 +3,7 @@ import { aliasedTable, and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { can, PERMS, type SessionUser } from "@/lib/permissions";
 import { normKey } from "@/lib/normalize";
-import { callAll, StockApiError } from "@/lib/stock/api";
+import { callAll, capQty, StockApiError } from "@/lib/stock/api";
 import { FAKE_STOCK } from "@/lib/stock/refs";
 import type { CountLine, CountStatus, Regrade } from "@/lib/stock/count";
 import { contactPerson } from "@/lib/stock/invoice";
@@ -187,7 +187,7 @@ export async function bookFromApi(warehouseKey: string) {
     }
     if (normKey(r.name_store) !== warehouseKey) continue;
     found = true;
-    qty.set(k, (qty.get(k) ?? 0) + b);
+    qty.set(k, capQty((qty.get(k) ?? 0) + b));
     if (b > 0 && Number.isFinite(c) && c > 0) own.set(k, c / b);
   }
   if (!found) throw new StockApiError("В СРМ не найден этот склад или на нём нет ни одного товара. Проверьте название склада в «Нормы и склады»");

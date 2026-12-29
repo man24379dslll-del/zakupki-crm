@@ -5,7 +5,7 @@ import { buildPlan, shareOut, DEFAULT_NORMS, pickNorm, shortage, weeksLeft, type
 import ExcelJS from "exceljs";
 import { byName, guessBox, guessWarehouse, warehouseShort } from "../src/lib/stock/refs";
 import { boxCount, contactName, invoiceXlsx, longDate, parseInvoiceTemplate } from "../src/lib/stock/invoice";
-import { buildBuyout, buildMovement, buildStock } from "../src/lib/stock/api";
+import { buildBuyout, buildMovement, buildStock, MAX_QTY } from "../src/lib/stock/api";
 import { moveMatrix, stockMatrix, warehouseGroups } from "../src/lib/stock/matrix";
 import { parseView, withView } from "../src/lib/stock/view";
 
@@ -135,6 +135,13 @@ test("данные из СРМ: остаток, в пути — получате
   const store = "(FG)Склад фасовки Калуга";
   const two = buildStock([{ name_store: store, name_product_stock: "Адмирал", balance: 1 }], [], [], 3, () => 0.5, [{ name_store: store, name_product_stock: "Адмирал", id_type_doc: "complect", income: 0, outcome: 56 }]);
   assert.deepEqual(two.warehouses[0].items[0], { name: "Адмирал", qty: 1, inTransit: 0, avgDaily: 0, avgLong: 2 }, "расход за 14 дней считается отдельно и тоже по выкупу");
+});
+
+test("условный остаток газет в триллионы не мешает сохранить остальные товары", () => {
+  const b = (name_product_stock: string, balance: number | string) => ({ name_store: "Склад", name_product_stock, balance });
+  const r = buildStock([b("Газета", "100000000000000"), b("Купон", -1e14), b("Каталог", 1_000_000), b("Адмирал", 12.5)], [], [], 14, () => 1);
+  assert.deepEqual(r.warehouses[0].items.map((i) => i.qty), [MAX_QTY, -MAX_QTY, 1_000_000, 12.5], "обычные числа не меняются");
+  assert.ok(MAX_QTY < 1e12, "помещается и в количество, и в расход: numeric(16,3) и numeric(16,4)");
 });
 
 test("доля выкупа: собрано и не вернулось по тому же заказу, склад × товар, мало заказов — ближе к общей", () => {
