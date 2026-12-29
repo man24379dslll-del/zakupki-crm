@@ -13,6 +13,7 @@ import { addGoods, changeTransfer, getTransfer, listGoods, listTransfers, lockGo
 import type { Cell } from "@/lib/services/warehouse";
 import { goodsRecent } from "@/lib/services/crm-sync";
 import { notifyByPerm } from "@/lib/services/warehouse-notices";
+import { CHANNELS, groupOf, lineOf } from "@/lib/warehouse/channels";
 import { DIRECTION, PARTNERS, type Direction, type GoodsSheet } from "@/lib/warehouse/goods";
 import { GoodsFileError, parseGoodsBlank, parseGoodsList } from "@/lib/warehouse/goods-xlsx";
 import { isDate, weekday } from "@/lib/warehouse/month";
@@ -153,7 +154,13 @@ export async function saveGoodsAction(_: ActionResult, fd: FormData): Promise<Ac
     const name = fstr(fd.get("name"))?.replace(/\s+/g, " ").slice(0, 300);
     const key = normKey(name);
     if (!name || !key) throw new UserError("Укажите название");
-    const value = { name, key, category: fstr(fd.get("category")), channel: fstr(fd.get("channel")), mark: fstr(fd.get("mark")) };
+    const channel = fstr(fd.get("channel"));
+    if (channel && !(CHANNELS as readonly string[]).includes(channel)) throw new UserError("Выберите канал из списка");
+    const line = lineOf(fstr(fd.get("line")));
+    if (!line && fstr(fd.get("line"))) throw new UserError("Выберите линейку из списка");
+    const group = groupOf(channel, line);
+    if (group.wrong) throw new UserError(`Линейка «${line}» относится к каналу «${group.wrong}», а выбран «${channel}». Исправьте канал или линейку`);
+    const value = { name, key, category: fstr(fd.get("category")), channel: group.channel, line: group.line, mark: fstr(fd.get("mark")) };
     return db.transaction(async (tx) => {
       await lockGoods(tx);
       const all = await listGoods(tx);
@@ -168,7 +175,7 @@ export async function saveGoodsAction(_: ActionResult, fd: FormData): Promise<Ac
       if (!before) throw new UserError("Товар не найден");
       const next = { ...value, isActive: fd.get("isActive") === "on" };
       const { key: _k, ...shown } = next;
-      const changes = diff(before, shown, { name: "Название", category: "Категория", channel: "Канал", mark: "Пометка", isActive: "Показывать в таблицах" });
+      const changes = diff(before, shown, { name: "Название", category: "Категория", channel: "Канал", line: "Линейка", mark: "Пометка", isActive: "Показывать в таблицах" });
       if (!Object.keys(changes).length) return { ok: "Изменений нет" };
       await tx.update(schema.whGoods).set(next).where(eq(schema.whGoods.id, id));
       await logActivity(tx, { userId: u.id, action: "update", entityType: "warehouse", entityId: id, summary: `Склад: изменён товар ${name}`, changes });

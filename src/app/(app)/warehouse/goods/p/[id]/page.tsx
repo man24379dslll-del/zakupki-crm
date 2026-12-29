@@ -23,7 +23,7 @@ export default async function GoodsCard({ params }: { params: Promise<{ id: stri
   const diffText = (n: number | null) => (n ? ` (${n > 0 ? "+" : ""}${fmtQty(n)})` : "");
   return (
     <>
-      <PageHeader back={{ href: "/warehouse/goods", label: "Остатки" }} title={<>{d.g.name} <Mark mark={d.g.mark} /></>} subtitle={[d.g.category, d.g.channel].filter(Boolean).join(" · ") || undefined} actions={<Link href={`/warehouse/goods/list?id=${id}`} className={btnClass()}>Изменить</Link>} />
+      <PageHeader back={{ href: "/warehouse/goods", label: "Остатки" }} title={<>{d.g.name} <Mark mark={d.g.mark} /></>} subtitle={[d.g.category, d.g.channel, d.g.line !== d.g.channel && d.g.line].filter(Boolean).join(" · ") || undefined} actions={<Link href={`/warehouse/goods/list?id=${id}`} className={btnClass()}>Изменить</Link>} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Stat label="Годный, шт." value={fmtQty(last?.good ?? 0)} tone={last && last.good < 0 ? "red" : undefined} />
         <Stat label="Брак, шт." value={fmtQty(last?.defect ?? 0)} />

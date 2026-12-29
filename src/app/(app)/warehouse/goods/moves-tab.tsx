@@ -4,7 +4,7 @@ import { MOVE_KINDS, MOVES, type MoveKind } from "@/lib/warehouse/goods";
 import { Card, Empty, Input, Stat, Table, Td, Th } from "@/components/ui";
 import { FilterBar, FSelect, qp, SearchInput, type SP } from "@/components/list";
 import { GoodsRow } from "./goods-row";
-import { Mark, NoGoods, Qty, QuickDays } from "./parts";
+import { GroupFilter, Mark, NoGoods, Qty, QuickDays } from "./parts";
 import { filterRows, period, SHOW } from "./view";
 
 const BASE = "/warehouse/goods?tab=moves";
@@ -14,8 +14,8 @@ export async function MovesTab({ sp }: { sp: SP }) {
   const { from, to } = period(qp(sp, "from"), qp(sp, "to"));
   const { rows: all, orders } = await movement(from, to);
   if (!all.length) return <Card pad={false}><NoGoods /></Card>;
-  const rows = filterRows(all, { q: qp(sp, "q"), category: qp(sp, "category"), channel: qp(sp, "channel"), show: qp(sp, "show") });
-  const opts = (k: "category" | "channel") => [...new Set(all.flatMap((r) => (r.g[k] ? [r.g[k]] : [])))].sort((a, b) => a.localeCompare(b, "ru")).map((v) => ({ value: v, label: v }));
+  const rows = filterRows(all, { q: qp(sp, "q"), category: qp(sp, "category"), channel: qp(sp, "channel"), line: qp(sp, "line"), show: qp(sp, "show") });
+  const categories = [...new Set(all.flatMap((r) => (r.g.category ? [r.g.category] : [])))].sort((a, b) => a.localeCompare(b, "ru")).map((v) => ({ value: v, label: v }));
   type Row = (typeof rows)[number];
   const sum = (f: (r: Row) => number) => rows.reduce((a, r) => a + f(r), 0);
   const separate = rows.some((r) => r.crm.shipped || r.crm.returned);
@@ -41,8 +41,8 @@ export async function MovesTab({ sp }: { sp: SP }) {
       <QuickDays sp={sp} from={from} to={to} />
       <FilterBar base={BASE} sp={sp} keep={["tab"]}>
         <SearchInput sp={sp} placeholder="Товар…" />
-        <FSelect name="category" sp={sp} options={opts("category")} placeholder="Все категории" />
-        <FSelect name="channel" sp={sp} options={opts("channel")} placeholder="Все каналы" />
+        <FSelect name="category" sp={sp} options={categories} placeholder="Все категории" />
+        <GroupFilter sp={sp} goods={all.map((r) => r.g)} />
         <FSelect name="show" sp={sp} options={Object.entries(SHOW).filter(([k]) => k).map(([value, label]) => ({ value, label }))} placeholder={SHOW[""]} />
         <label className="flex items-center gap-1 text-sm text-slate-600">с <Input type="date" name="from" defaultValue={from} max={now} className="!w-40 !py-1" /></label>
         <label className="flex items-center gap-1 text-sm text-slate-600">по <Input type="date" name="to" defaultValue={to} max={now} className="!w-40 !py-1" /></label>

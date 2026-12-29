@@ -2,11 +2,12 @@ import Link from "next/link";
 import { addDays, fmtDate, today } from "@/lib/format";
 import { crmStatus, crmUnknown, kitsLoaded } from "@/lib/services/crm-sync";
 import { crmStart, listGoods, loadGoodsSheet, transferNo, type Transfer, type TransferLine } from "@/lib/services/goods";
+import { CHANNELS, lineList, NOT_SET, type Group } from "@/lib/warehouse/channels";
 import { dayKinds, fieldsOf, lineDiff, MOVES } from "@/lib/warehouse/goods";
 import { isDate, monthOf, weekday } from "@/lib/warehouse/month";
 import { Alert, Badge, btnClass, Card, cn, Empty, inputClass } from "@/components/ui";
 import { ActionForm, SubmitButton } from "@/components/client";
-import { qp, withQuery, type SP } from "@/components/list";
+import { FSelect, qp, withQuery, type SP } from "@/components/list";
 import { DayPicker } from "../output/day-picker";
 import { Sheet } from "../sheet";
 import { uploadBlankAction } from "./actions";
@@ -15,6 +16,15 @@ export const Mark = ({ mark }: { mark: string | null }) => (mark ? <Badge tone={
 /** Минус виден сразу: такого остатка не бывает */
 export const Qty = ({ n }: { n: number }) => (n ? <span className={n < 0 ? "font-semibold text-rose-700" : undefined}>{n.toLocaleString("ru-RU")}</span> : <span className="text-slate-400">0</span>);
 export const FileInput = () => <input type="file" name="file" accept=".xlsx" required aria-label="Файл Excel" className={inputClass + " !py-1.5 sm:!w-80"} />;
+
+const pick = (list: readonly string[], none: string) => [...list.map((v) => ({ value: v, label: v })), { value: NOT_SET, label: none }];
+/** Фильтры «Канал» и «Линейка» */
+export const GroupFilter = ({ sp, goods }: { sp: SP; goods: Group[] }) => (
+  <>
+    <FSelect name="channel" sp={sp} options={pick(CHANNELS, "Канал не указан")} placeholder="Все каналы" />
+    <FSelect name="line" sp={sp} options={pick(lineList(goods), "Линейка не указана")} placeholder="Все линейки" />
+  </>
+);
 
 export const NoGoods = () => (
   <Empty>

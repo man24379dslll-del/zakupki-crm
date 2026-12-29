@@ -97,8 +97,8 @@ test("список товаров: как в таблице склада — п�
     [null, null, null, null, "ШАБЛОН - СТРОКА"],
   ]);
   assert.deepEqual(await parseGoodsList(buf), [
-    { name: "Капли Образец", category: "зрение", channel: "Поля", mark: "СНЯТО" },
-    { name: "Второй", category: null, channel: "СНЯТО Замена", mark: "СНЯТО" },
+    { name: "Капли Образец", category: "зрение", channel: "ПП", line: null, mark: "СНЯТО" },
+    { name: "Второй", category: null, channel: null, line: null, mark: "СНЯТО" },
   ]);
 });
 

@@ -84,7 +84,7 @@ export async function uploadKitsAction(_: ActionResult, fd: FormData): Promise<A
     }
     const r = await db.transaction((tx) => saveKits(tx, kits, u.id));
     refresh();
-    return { ok: `Загружено товаров и наборов: ${r.total}${r.unclear ? `. Без понятного состава: ${r.unclear}, если их продадут, они появятся в «Настройке», в списке «Связать товары»` : ""}${r.kept ? `. Исправленные вами не изменены: ${r.kept}` : ""}` };
+    return { ok: `Загружено товаров и наборов: ${r.total}${r.unclear ? `. Без понятного состава: ${r.unclear}, если их продадут, они появятся в «Настройке», в списке «Связать товары»` : ""}${r.lined ? `. Линейка проставлена у товаров склада: ${r.lined}` : ""}${r.kept ? `. Исправленные вами не изменены: ${r.kept}` : ""}` };
   });
 }
 

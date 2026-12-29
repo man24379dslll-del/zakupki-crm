@@ -7,6 +7,7 @@ import { UserError } from "@/lib/forms";
 import { goodsMatcher, insoleSize, isCancelled, isReturned, isSingle, lineKey, PACK_LINES, packLine, SENT, statusDay, type CrmOrder } from "@/lib/warehouse/crm";
 import { cancelledFrom, createdTotals, deliveredOn, OrdersApiError, ordersConfig, returnedOn, returnedTotals, sentOn, statusHistory, type OrdersConfig, type Total } from "@/lib/warehouse/crm-api";
 import type { Kit } from "@/lib/warehouse/kits-xlsx";
+import { groupOf, mainLine } from "@/lib/warehouse/channels";
 import { isDate } from "@/lib/warehouse/month";
 import { dayLines, ledger } from "@/lib/warehouse/goods";
 import { byUrgency, daysLeft, lastDays, limits, perDay, readStockDays, stockState, trend, WEEK, WINDOW, type StockDays } from "@/lib/warehouse/need";
@@ -110,8 +111,28 @@ export async function autoLink(tx: Tx) {
     const goodsId = find(key);
     return goodsId ? [{ key, since: ALWAYS, goodsId, auto: true }] : [];
   });
-  if (rows.length) await tx.insert(LINKS).values(rows).onConflictDoNothing();
+  if (rows.length) {
+    await tx.insert(LINKS).values(rows).onConflictDoNothing();
+    await fillLines(tx, { only: rows.map((r) => r.goodsId) });
+  }
   return rows.length;
+}
+
+/** Линейка товара склада по справочнику: через связанные с ним товары СРМ. Наборы из разных товаров не считаются */
+async function linesByRef(tx: Tx) {
+  const rows = (await tx.execute(sql`SELECT k.goods_id AS id, c.line, COUNT(DISTINCT c.id)::int AS n FROM wh_crm_products c JOIN wh_crm_parts p ON p.product_id = c.id JOIN wh_crm_links k ON k.key = p.key
+    WHERE c.line IS NOT NULL AND k.goods_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM wh_crm_parts x WHERE x.product_id = c.id AND x.key <> p.key) GROUP BY k.goods_id, c.line`)).rows as { id: string; line: string; n: number }[];
+  return new Map([...new Set(rows.map((r) => r.id))].map((id) => [id, mainLine(rows.filter((r) => r.id === id))!]));
+}
+/** Проставляет линейку, а по ней и канал. Меняет пустые и те, что стояли по прошлому справочнику (was); указанное человеком не трогает */
+async function fillLines(tx: Tx, { was, only }: { was?: Map<string, string>; only?: string[] } = {}) {
+  const now = await linesByRef(tx);
+  const todo = (await listGoods(tx)).filter((g) => now.has(g.id) && (!only || only.includes(g.id)) && g.line !== now.get(g.id) && (!g.line || g.line === was?.get(g.id)));
+  for (const g of todo) {
+    const { channel, line } = groupOf(g.channel, now.get(g.id)!);
+    await tx.update(schema.whGoods).set({ channel, line }).where(eq(schema.whGoods.id, g.id));
+  }
+  return todo.length;
 }
 
 /** Справочник загружен раньше, чем появилось деление: размеры стелек и разные упаковки переводим на свои линейки. Указанное человеком не трогаем */
@@ -427,6 +448,7 @@ export async function goodsRecent(id: string) {
 /** Справочник наборов из Excel. Состав, указанный человеком, не меняется */
 export async function saveKits(tx: Tx, kits: Kit[], userId: string) {
   await lock(tx);
+  const was = await linesByRef(tx);
   const manual = new Set((await tx.select({ id: P.id }).from(P).where(eq(P.manual, true))).map((r) => r.id));
   const list = kits.filter((k) => !manual.has(k.id));
   for (const part of chunks(list)) {
@@ -435,10 +457,13 @@ export async function saveKits(tx: Tx, kits: Kit[], userId: string) {
     const rows = part.flatMap((k) => (k.parts ?? []).map((p) => ({ productId: k.id, ...p })));
     if (rows.length) await tx.insert(PARTS).values(rows);
   }
+  // линейка нужна и у товаров, состав которых исправил человек
+  for (const part of chunks(kits)) await tx.execute(sql`UPDATE wh_crm_products c SET line = v.line FROM (VALUES ${sql.join(part.map((k) => sql`(${k.id}::int, ${k.line}::text)`), sql`, `)}) v(id, line) WHERE c.id = v.id AND c.line IS DISTINCT FROM v.line`);
   await autoLink(tx);
+  const lined = await fillLines(tx, { was });
   const unclear = list.filter((k) => !k.parts).length;
-  await logActivity(tx, { userId, action: "import", entityType: "warehouse", entityId: "crm-kits", summary: `Склад: справочник наборов из Excel, товаров: ${list.length}${unclear ? `, без состава: ${unclear}` : ""}` });
-  return { total: list.length, unclear, kept: kits.length - list.length };
+  await logActivity(tx, { userId, action: "import", entityType: "warehouse", entityId: "crm-kits", summary: `Склад: справочник наборов из Excel, товаров: ${list.length}${unclear ? `, без состава: ${unclear}` : ""}${lined ? `, линейка проставлена у товаров склада: ${lined}` : ""}` });
+  return { total: list.length, unclear, lined, kept: kits.length - list.length };
 }
 
 async function goodsName(tx: Tx, id: string) {
@@ -456,6 +481,7 @@ export async function saveLink(tx: Tx, key: string, goodsId: string | null, sinc
   if (!isDate(since)) throw new UserError("Укажите день");
   const name = goodsId ? await goodsName(tx, goodsId) : "не вести";
   await tx.insert(LINKS).values({ key, since, goodsId, auto: false }).onConflictDoUpdate({ target: [LINKS.key, LINKS.since], set: { goodsId, auto: false } });
+  if (goodsId) await fillLines(tx, { only: [goodsId] });
   await logActivity(tx, { userId, action: "update", entityType: "warehouse", entityId: "crm-links", summary: `Склад: «${line.name}» из СРМ — ${goodsId ? `списывать с «${name}»` : name}, ${sinceText(since)}` });
   return { line: line.name, name };
 }

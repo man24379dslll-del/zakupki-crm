@@ -1,5 +1,6 @@
 /** Файлы Excel для учёта товара: список товаров, бланки пересчёта и движения. Покрыто тестами */
 import ExcelJS from "exceljs";
+import { channelOf, groupOf, lineOf } from "./channels";
 import { normKey } from "@/lib/normalize";
 import { parseQty } from "@/lib/stock/count";
 import { fieldsOf, MOVES, type GoodsSheet } from "./goods";
@@ -46,6 +47,7 @@ export interface ListedGoods {
   name: string;
   category: string | null;
   channel: string | null;
+  line: string | null;
   mark: string | null;
 }
 
@@ -56,6 +58,7 @@ export async function parseGoodsList(buf: Buffer): Promise<ListedGoods[]> {
   const col = (re: RegExp) => Math.max(0, h.heads.findIndex((x) => re.test(x)));
   const category = col(/направленность|категория/);
   const channel = col(/канал|направление/);
+  const line = col(/^линейка/);
   const mark = col(/пометка|статус/) || (h.name !== 1 && !h.heads[1] ? 1 : 0); // в таблице склада пометка — в первом столбце без заголовка
   const out = new Map<string, ListedGoods>();
   for (let i = h.row + 1; i <= ws.rowCount; i++) {
@@ -63,8 +66,9 @@ export async function parseGoodsList(buf: Buffer): Promise<ListedGoods[]> {
     const name = text(r, h.name).slice(0, 300);
     if (!name || /^(нед|итого|всего)$/i.test(name) || /^шаблон/i.test(name) || out.has(normKey(name))) continue;
     const ch = text(r, channel);
+    const group = groupOf(channelOf(ch), lineOf(text(r, line)));
     const m = `${text(r, mark)} ${ch}`;
-    out.set(normKey(name), { name, category: text(r, category) || null, channel: ch || null, mark: /снято/i.test(m) ? "СНЯТО" : /тест/i.test(m) ? "ТЕСТ" : null });
+    out.set(normKey(name), { name, category: text(r, category) || null, channel: group.channel, line: group.line, mark: /снято/i.test(m) ? "СНЯТО" : /тест/i.test(m) ? "ТЕСТ" : null });
   }
   if (!out.size) throw new GoodsFileError("В файле нет ни одного товара");
   return [...out.values()];

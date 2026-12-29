@@ -86,13 +86,18 @@ test("справочник наборов из Excel", async () => {
   const wb = new ExcelJS.Workbook();
   wb.addWorksheet("Инструкция").addRow(["Как заполнять"]);
   const ws = wb.addWorksheet("Товары");
-  ws.addRow(["ID товара", "Название товара (CRM)", "Сумма, ₽", "Первый товар (для комбо) ✎", "Уп. в наборе ✎", "Второй товар (для комбо) ✎", "Уп. второй линейки ✎", "Тип строки ✎"]);
-  ws.addRow([11, "Пример", 100, "Пример", 1, null, null, "Товар"]);
-  ws.addRow([12, "Пример 4 уп. + подарок", 100, "Пример", 4, null, null, "Набор"]);
+  ws.addRow(["ID товара", "Название товара (CRM)", "Сумма, ₽", "Первый товар (для комбо) ✎", "Уп. в наборе ✎", "Второй товар (для комбо) ✎", "Уп. второй линейки ✎", "Тип строки ✎", "Линейка"]);
+  ws.addRow([11, "Пример", 100, "Пример", 1, null, null, "Товар", "здр-3"]);
+  ws.addRow([12, "Пример 4 уп. + подарок", 100, "Пример", 4, null, null, "Набор", { formula: "NA()", result: { error: "#N/A" } }]);
   ws.addRow([13, "Пример 3 уп.", 100, "Пример", null, null, null, "Набор"]);
   ws.addRow(["итого", null, 300]);
   const kits = await parseKits(Buffer.from(await wb.xlsx.writeBuffer()));
   assert.deepEqual(kits.map((k) => [k.id, k.parts?.[0].qty ?? null]), [[11, 1], [12, 4], [13, null]]);
+  assert.deepEqual(kits.map((k) => k.line), ["ЗДР-3", null, null]);
+  // набор «Актива» записан на обычный товар: линейка берётся у самого «Актива»
+  ws.addRow([14, "Пример Актив", 100, "Пример Актив", 1, null, null, "Товар", "ЗДР-Премиум"]);
+  ws.addRow([15, "Пример Актив 2 уп.", 100, "Пример", 2, null, null, "Набор", "ЗДР-3"]);
+  assert.deepEqual((await parseKits(Buffer.from(await wb.xlsx.writeBuffer()))).filter((k) => k.id > 13).map((k) => k.line), ["ЗДР-Премиум", "ЗДР-Премиум"]);
   const other = new ExcelJS.Workbook();
   other.addWorksheet("Лист").addRow(["Товар", "Цена"]);
   await assert.rejects(parseKits(Buffer.from(await other.xlsx.writeBuffer())), /нет листа/);

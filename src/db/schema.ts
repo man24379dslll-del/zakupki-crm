@@ -968,8 +968,10 @@ export const whGoods = pgTable("wh_goods", {
   name: text("name").notNull(),
   key: text("key").notNull().unique(),
   category: text("category"),
-  /// канал сбыта: Поля, ЗДР, каталог…
+  /// канал сбыта: только CHANNELS из src/lib/warehouse/channels.ts
   channel: text("channel"),
+  /// линейка из справочника наборов: ЗДР-1, ПП-2, Лаки, Тест…
+  line: text("line"),
   /// пометка из таблицы склада: СНЯТО, ТЕСТ
   mark: text("mark"),
   /// скрытый товар не предлагается в таблицах ввода
@@ -1068,6 +1070,8 @@ export const whCrmDays = pgTable(
 export const whCrmProducts = pgTable("wh_crm_products", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),
+  /// линейка из справочника наборов: ЗДР-1, ПП-2…
+  line: text("line"),
   /// состав указал человек: загрузка справочника его не меняет
   manual: boolean("manual").notNull().default(false),
 });

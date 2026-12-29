@@ -2,6 +2,7 @@ import { addDays, fmtQty, today } from "@/lib/format";
 import { normKey } from "@/lib/normalize";
 import type { StockRow } from "@/lib/services/crm-sync";
 import type { TurnoverRow } from "@/lib/services/goods";
+import { inGroup } from "@/lib/warehouse/channels";
 import { MOVE_KINDS } from "@/lib/warehouse/goods";
 import { isDate } from "@/lib/warehouse/month";
 
@@ -19,10 +20,10 @@ export function period(from: string, to: string) {
 export const orderPeriod = (from: string, to: string) => period(from || (to ? "" : today()), to);
 
 /** Одни и те же фильтры для страницы и для Excel */
-export function filterRows<T extends TurnoverRow & { crm: { shipped: number; returned: number } }>(rows: T[], f: { q: string; category: string; channel: string; show: string }) {
+export function filterRows<T extends TurnoverRow & { crm: { shipped: number; returned: number } }>(rows: T[], f: { q: string; category: string; channel: string; line: string; show: string }) {
   const words = normKey(f.q).split(" ").filter(Boolean);
   return rows.filter((r) => {
-    if (words.some((w) => !r.g.key.includes(w)) || (f.category && r.g.category !== f.category) || (f.channel && r.g.channel !== f.channel)) return false;
+    if (words.some((w) => !r.g.key.includes(w)) || (f.category && r.g.category !== f.category) || !inGroup(r.g, f)) return false;
     const live = !!r.end.good || !!r.end.defect || !!r.start.good || !!r.start.defect || !!r.coming || !!r.crm.shipped || !!r.crm.returned || MOVE_KINDS.some((k) => r.moves[k]);
     if (f.show === "all") return r.g.isActive || live;
     if (f.show === "minus") return r.end.good < 0 || r.end.defect < 0;
@@ -45,8 +46,8 @@ export const STOCK_SHOW: Record<string, { label: string; is: (r: StockRow) => bo
   down: { label: "Спрос падает", is: (r) => r.trend === "down" },
   still: { label: "Не расходуется", is: (r) => r.state === "still" && !!r.good },
 };
-export function filterStock(rows: StockRow[], f: { q: string; category: string; show: string }) {
+export function filterStock(rows: StockRow[], f: { q: string; category: string; channel: string; line: string; show: string }) {
   const words = normKey(f.q).split(" ").filter(Boolean);
   const show = STOCK_SHOW[f.show] ?? STOCK_SHOW[""];
-  return rows.filter((r) => words.every((w) => r.g.key.includes(w)) && (!f.category || normKey(r.g.category ?? "") === normKey(f.category)) && show.is(r));
+  return rows.filter((r) => words.every((w) => r.g.key.includes(w)) && (!f.category || normKey(r.g.category ?? "") === normKey(f.category)) && inGroup(r.g, f) && show.is(r));
 }

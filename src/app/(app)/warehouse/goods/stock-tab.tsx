@@ -7,7 +7,7 @@ import { WINDOW } from "@/lib/warehouse/need";
 import { Alert, Badge, Card, cn, Empty, Stat, Table, Th } from "@/components/ui";
 import { FilterBar, FSelect, qp, SearchInput, withQuery, type SP } from "@/components/list";
 import { GoodsRow } from "./goods-row";
-import { Mark, NoGoods, Qty } from "./parts";
+import { GroupFilter, Mark, NoGoods, Qty } from "./parts";
 import { filterStock, perDayText, STOCK_SHOW, STATE } from "./view";
 
 const Left = ({ r }: { r: StockRow }) => (
@@ -23,7 +23,7 @@ export async function StockTab({ sp }: { sp: SP }) {
   const [d, orders] = await Promise.all([stockView(), ordersNow(now, addDays(now, -1))]);
   if (!d.active && !d.rows.length) return <Card pad={false}><NoGoods /></Card>;
   const show = qp(sp, "show");
-  const f = { q: qp(sp, "q"), category: qp(sp, "category") };
+  const f = { q: qp(sp, "q"), category: qp(sp, "category"), channel: qp(sp, "channel"), line: qp(sp, "line") };
   const found = filterStock(d.rows, { ...f, show: "" });
   const rows = filterStock(d.rows, { ...f, show });
   const sum = (g: (r: StockRow) => number) => rows.reduce((a, r) => a + g(r), 0);
@@ -58,6 +58,7 @@ export async function StockTab({ sp }: { sp: SP }) {
       <FilterBar base="/warehouse/goods" sp={sp} keep={["show"]}>
         <SearchInput sp={sp} placeholder="Товар…" />
         <FSelect name="category" sp={sp} options={categories.map((v) => ({ value: v, label: v }))} placeholder="Все категории" />
+        <GroupFilter sp={sp} goods={d.rows.map((r) => r.g)} />
       </FilterBar>
       {d.month && !d.compare && <p className="mb-2 text-xs text-slate-500">«Хватит на» и пометки «мало» и «много» появятся, когда остатки начнут списываться по заказам СРМ.</p>}
       <Card pad={false}>

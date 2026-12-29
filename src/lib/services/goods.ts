@@ -184,7 +184,7 @@ export async function saveGoodsCells(tx: Tx, kind: "moves" | "count", date: stri
 }
 
 /** Новые товары одним списком; уже существующие (по названию) пропускаются */
-export async function addGoods(tx: Tx, list: { name: string; category?: string | null; channel?: string | null; mark?: string | null }[], userId: string) {
+export async function addGoods(tx: Tx, list: { name: string; category?: string | null; channel?: string | null; line?: string | null; mark?: string | null }[], userId: string) {
   await lockGoods(tx);
   const have = new Set((await listGoods(tx)).map((g) => g.key));
   const fresh = list.map((g) => ({ ...g, key: normKey(g.name), createdById: userId })).filter((g) => g.key && !have.has(g.key) && have.add(g.key));

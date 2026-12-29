@@ -1,6 +1,7 @@
 /** Справочник наборов из Excel: какой товар СРМ из чего состоит. Покрыто тестами */
 import ExcelJS from "exceljs";
-import { kitParts, type KitRow, type Part } from "./crm";
+import { lineOf, mainLine } from "./channels";
+import { kitParts, lineKey, type KitRow, type Part } from "./crm";
 import { GoodsFileError } from "./goods-xlsx";
 
 export interface Kit {
@@ -8,9 +9,11 @@ export interface Kit {
   name: string;
   /** null — состав указан не полностью или с ошибкой */
   parts: Part[] | null;
+  /** линейка: ЗДР-1, ПП-2… */
+  line: string | null;
 }
 
-const HEADS = { id: /^id товара/, name: /^название товара/, first: /^первый товар/, firstQty: /^уп\. в наборе/, second: /^второй товар/, secondQty: /^уп\. второй/, third: /^третий товар/, thirdQty: /^уп\. трет/, type: /^тип строки/ } as const;
+const HEADS = { id: /^id товара/, name: /^название товара/, first: /^первый товар/, firstQty: /^уп\. в наборе/, second: /^второй товар/, secondQty: /^уп\. второй/, third: /^третий товар/, thirdQty: /^уп\. трет/, type: /^тип строки/, line: /^линейка/ } as const;
 type Head = keyof typeof HEADS;
 
 const cellText = (v: ExcelJS.CellValue): string => {
@@ -40,17 +43,34 @@ export async function parseKits(buf: Buffer): Promise<Kit[]> {
     }
     if (!cols.id || !cols.name || !cols.first || !cols.firstQty) continue;
     const rows = new Map<number, KitRow>();
+    const series = new Map<number, string | null>();
     for (let i = 2; i <= ws.rowCount; i++) {
       const r = ws.getRow(i);
       const get = (h: Head) => (cols[h] ? cellText(r.getCell(cols[h]!).value) : "");
       const id = Number(get("id"));
       if (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647 || !get("name") || rows.has(id)) continue;
+      series.set(id, lineOf(get("line")));
       rows.set(id, { id, name: get("name").slice(0, 300), type: get("type"), first: get("first"), firstQty: count(get("firstQty")), second: get("second"), secondQty: count(get("secondQty")), third: get("third"), thirdQty: count(get("thirdQty")) });
     }
     if (!rows.size) continue;
     const list = [...rows.values()];
     const lines = [...new Set(list.flatMap((r) => (r.type === "Служебный" ? [] : [r.first, r.second, r.third ?? ""])).filter(Boolean))];
-    return list.map((r) => ({ id: r.id, name: r.name, parts: kitParts(r, lines) }));
+    // «Амокардин Актив 4 уп.» записан на обычный Амокардин, и линейка в строке — его: берём ту, что у строк самого «Актива»
+    const own = new Map<string, Map<string, number>>();
+    for (const r of list) {
+      const line = series.get(r.id);
+      if (!line || r.second) continue;
+      const votes = own.get(lineKey(r.first)) ?? new Map<string, number>();
+      own.set(lineKey(r.first), votes.set(line, (votes.get(line) ?? 0) + 1));
+    }
+    const lineFor = (r: KitRow, parts: Part[] | null) => {
+      const votes = parts?.length === 1 && parts[0].key !== lineKey(r.first) ? own.get(parts[0].key) : undefined;
+      return votes ? mainLine([...votes].map(([line, n]) => ({ line, n }))) : (series.get(r.id) ?? null);
+    };
+    return list.map((r) => {
+      const parts = kitParts(r, lines);
+      return { id: r.id, name: r.name, parts, line: lineFor(r, parts) };
+    });
   }
   throw new GoodsFileError("В файле нет листа со столбцами «ID товара», «Название товара», «Первый товар» и «Уп. в наборе»");
 }

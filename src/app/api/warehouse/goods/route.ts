@@ -37,13 +37,13 @@ export async function GET(req: Request) {
   }
   if (get("tab") === "stock") {
     const d = await stockView();
-    const rows = filterStock(d.rows, { q: get("q"), category: get("category"), show: get("show") });
+    const rows = filterStock(d.rows, { q: get("q"), category: get("category"), channel: get("channel"), line: get("line"), show: get("show") });
     const n = (header: string, key: string, width = 14) => ({ header, key, fmt: "qty" as const, width });
     const text = (header: string, key: string, width: number) => ({ header, key, width });
     const buf = await buildXlsx([
       {
         name: "Запас",
-        columns: [text("Товар", "name", 58), text("Категория", "category", 20), text("Пометка", "mark", 10), n("Остаток", "good"), n("Брак", "defect"), n("Едет к нам", "coming"), n("Отправляем в день", "shipped", 18), n("Возврат в день", "returned"), n("Расход в день", "net"), n(`Держать от (${d.days.min} дн.)`, "low", 20), n(`до (${d.days.max} дн.)`, "high"), ...(d.compare ? [n("Хватит, дней", "left"), text("Состояние", "state", 16)] : [])],
+        columns: [text("Товар", "name", 58), text("Категория", "category", 20), text("Канал", "channel", 10), text("Линейка", "line", 14), text("Пометка", "mark", 10), n("Остаток", "good"), n("Брак", "defect"), n("Едет к нам", "coming"), n("Отправляем в день", "shipped", 18), n("Возврат в день", "returned"), n("Расход в день", "net"), n(`Держать от (${d.days.min} дн.)`, "low", 20), n(`до (${d.days.max} дн.)`, "high"), ...(d.compare ? [n("Хватит, дней", "left"), text("Состояние", "state", 16)] : [])],
         rows: rows.map((r) => ({ ...r.g, good: r.good, defect: r.defect, coming: r.coming, shipped: round(r.avg.shipped), returned: round(r.avg.returned), net: round(r.avg.net), low: r.low, high: r.high, left: r.left, state: r.state && STATE[r.state].label })),
       },
     ]);
@@ -64,7 +64,7 @@ export async function GET(req: Request) {
     return xlsxResponse(buf, `Заказы Балашиха ${p.from}—${p.to}.xlsx`);
   }
   const { from, to } = period(get("from"), get("to"));
-  const rows = filterRows((await movement(from, to)).rows, { q: get("q"), category: get("category"), channel: get("channel"), show: get("show") });
+  const rows = filterRows((await movement(from, to)).rows, { q: get("q"), category: get("category"), channel: get("channel"), line: get("line"), show: get("show") });
   const q = (header: string, key: string) => ({ header, key, fmt: "qty" as const, width: 14 });
   const buf = await buildXlsx([
     {
@@ -72,7 +72,8 @@ export async function GET(req: Request) {
       columns: [
         { header: "Товар", key: "name", width: 58 },
         { header: "Категория", key: "category", width: 20 },
-        { header: "Канал", key: "channel", width: 16 },
+        { header: "Канал", key: "channel", width: 10 },
+        { header: "Линейка", key: "line", width: 14 },
         { header: "Пометка", key: "mark", width: 10 },
         q("Остаток", "good"),
         q("Брак", "bad"),
