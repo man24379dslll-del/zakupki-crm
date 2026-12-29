@@ -84,7 +84,7 @@ export async function uploadKitsAction(_: ActionResult, fd: FormData): Promise<A
     }
     const r = await db.transaction((tx) => saveKits(tx, kits, u.id));
     refresh();
-    return { ok: `Загружено товаров и наборов: ${r.total}${r.unclear ? `. Без понятного состава: ${r.unclear}, если их продадут, они появятся в списке «Не узнали»` : ""}${r.kept ? `. Исправленные вами не изменены: ${r.kept}` : ""}` };
+    return { ok: `Загружено товаров и наборов: ${r.total}${r.unclear ? `. Без понятного состава: ${r.unclear}, если их продадут, они появятся в «Настройке», в списке «Связать товары»` : ""}${r.kept ? `. Исправленные вами не изменены: ${r.kept}` : ""}` };
   });
 }
 
@@ -121,7 +121,7 @@ export async function saveKitAction(_: ActionResult, fd: FormData): Promise<Acti
     const parts: { goodsId: string; qty: number }[] = [];
     const what = fd.get("what");
     if (what !== "skip" && what !== "new") {
-      for (const i of [1, 2]) {
+      for (const i of [1, 2, 3]) {
         const goodsId = goodsOf(fd.get(`goods${i}`));
         if (!goodsId) continue;
         const qty = Number(fd.get(`qty${i}`));

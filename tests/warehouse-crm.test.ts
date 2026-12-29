@@ -128,3 +128,10 @@ test("поиск заказа по номеру не путается с наз�
   assert.equal(orderNumber("№8"), null);
   assert.equal(orderNumber("Пример 32894201"), null);
 });
+
+test("набор из трёх товаров: списываются все три или состав неизвестен", () => {
+  const trio = { name: "Трио для пробы (2 Пример + Образец + Хвоя)", type: "Набор", first: "Пример", firstQty: 2, second: "Образец", secondQty: 1, third: "Хвоя", thirdQty: 1 };
+  assert.deepEqual(short(row(trio)), [["Пример", 2], ["Образец", 1], ["Хвоя", 1]]);
+  assert.equal(short(row({ ...trio, thirdQty: null })), null, "у третьего не указаны упаковки");
+  assert.equal(short(row({ ...trio, third: "Образец" })), null, "товар записан дважды");
+});

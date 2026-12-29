@@ -10,7 +10,7 @@ export interface Kit {
   parts: Part[] | null;
 }
 
-const HEADS = { id: /^id товара/, name: /^название товара/, first: /^первый товар/, firstQty: /^уп\. в наборе/, second: /^второй товар/, secondQty: /^уп\. второй/, type: /^тип строки/ } as const;
+const HEADS = { id: /^id товара/, name: /^название товара/, first: /^первый товар/, firstQty: /^уп\. в наборе/, second: /^второй товар/, secondQty: /^уп\. второй/, third: /^третий товар/, thirdQty: /^уп\. трет/, type: /^тип строки/ } as const;
 type Head = keyof typeof HEADS;
 
 const cellText = (v: ExcelJS.CellValue): string => {
@@ -45,11 +45,11 @@ export async function parseKits(buf: Buffer): Promise<Kit[]> {
       const get = (h: Head) => (cols[h] ? cellText(r.getCell(cols[h]!).value) : "");
       const id = Number(get("id"));
       if (!Number.isInteger(id) || id <= 0 || id > 2_147_483_647 || !get("name") || rows.has(id)) continue;
-      rows.set(id, { id, name: get("name").slice(0, 300), type: get("type"), first: get("first"), firstQty: count(get("firstQty")), second: get("second"), secondQty: count(get("secondQty")) });
+      rows.set(id, { id, name: get("name").slice(0, 300), type: get("type"), first: get("first"), firstQty: count(get("firstQty")), second: get("second"), secondQty: count(get("secondQty")), third: get("third"), thirdQty: count(get("thirdQty")) });
     }
     if (!rows.size) continue;
     const list = [...rows.values()];
-    const lines = [...new Set(list.flatMap((r) => (r.type === "Служебный" ? [] : [r.first, r.second])).filter(Boolean))];
+    const lines = [...new Set(list.flatMap((r) => (r.type === "Служебный" ? [] : [r.first, r.second, r.third ?? ""])).filter(Boolean))];
     return list.map((r) => ({ id: r.id, name: r.name, parts: kitParts(r, lines) }));
   }
   throw new GoodsFileError("В файле нет листа со столбцами «ID товара», «Название товара», «Первый товар» и «Уп. в наборе»");

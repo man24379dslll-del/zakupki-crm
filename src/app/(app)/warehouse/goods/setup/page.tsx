@@ -118,7 +118,7 @@ export default async function SetupPage() {
                           <div className="w-full sm:w-auto sm:min-w-48 sm:flex-1"><Select name="goods1" searchable options={options} placeholder="Начните вводить название" defaultValue={g.goodsId} /></div>
                           <label className="flex items-center gap-2 text-sm text-slate-600">упаковок <Input type="number" name="qty1" min={1} max={100} defaultValue={g.qty} className="!w-20" /></label>
                           <SubmitButton>Связать</SubmitButton>
-                          {isSingle(p.name) ? <SubmitButton variant="secondary" name="what" value="new">Новый товар</SubmitButton> : <Link href={`${LINKS}?kit=${p.id}`} className={btnClass()}>Два товара</Link>}
+                          {isSingle(p.name) ? <SubmitButton variant="secondary" name="what" value="new">Новый товар</SubmitButton> : <Link href={`${LINKS}?kit=${p.id}`} className={btnClass()}>Несколько товаров</Link>}
                           <SubmitButton variant="ghost" name="what" value="skip">Не вести</SubmitButton>
                         </div>
                       </ActionForm>

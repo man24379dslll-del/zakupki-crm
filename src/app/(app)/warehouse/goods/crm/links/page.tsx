@@ -38,9 +38,9 @@ export default async function CrmLinksPage({ searchParams }: { searchParams: Pro
           <ActionForm key={kit.id} action={saveKitAction}>
             <input type="hidden" name="id" value={kit.id} />
             <input type="hidden" name="back" value="1" />
-            {[0, 1].map((i) => (
+            {["Товар склада", "Второй товар, если есть", "Третий товар, если есть"].map((label, i) => (
               <div key={i} className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
-                <Field label={i ? "Второй товар, если есть" : "Товар склада"} className="sm:col-span-3"><Select name={`goods${i + 1}`} searchable options={options} placeholder="Не выбран" defaultValue={filled[i]?.goodsId ?? ""} /></Field>
+                <Field label={label} className="sm:col-span-3"><Select name={`goods${i + 1}`} searchable options={options} placeholder="Не выбран" defaultValue={filled[i]?.goodsId ?? ""} /></Field>
                 <Field label="Упаковок в наборе"><Input type="number" name={`qty${i + 1}`} min={1} max={100} defaultValue={filled[i]?.qty ?? 1} /></Field>
               </div>
             ))}

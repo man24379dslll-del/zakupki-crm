@@ -52,6 +52,8 @@ export interface KitRow {
   firstQty: number | null;
   second: string;
   secondQty: number | null;
+  third?: string;
+  thirdQty?: number | null;
 }
 
 /**
@@ -62,13 +64,19 @@ export function kitParts(r: KitRow, lines: string[]): Part[] | null {
   const part = (name: string, qty: number): Part => ({ key: lineKey(name), name: name.trim(), qty });
   if (r.type === "Служебный") return [part(r.name, 1)];
   // в справочнике все размеры стелек записаны одной линейкой, поэтому берём название самого товара
-  if (insoleSize(r.name) && isSingle(r.name) && !r.second) r = { ...r, first: r.name };
+  if (insoleSize(r.name) && isSingle(r.name) && !r.second && !r.third) r = { ...r, first: r.name };
   if (!r.first || !lineKey(r.first) || /ошибка/i.test(r.name)) return null;
   const named = packsInName(r.name);
   const qty = r.firstQty ?? (r.type === "Товар" && named === null ? 1 : null);
   if (!qty) return null;
   const pack = packLine(r.name, r.first);
-  if (r.second) return r.secondQty && lineKey(r.second) !== lineKey(r.first) ? [part(pack ?? r.first, qty), part(packLine(r.name, r.second) ?? r.second, r.secondQty)] : null;
+  const more = [{ name: r.second, qty: r.secondQty }, { name: r.third, qty: r.thirdQty }].filter((x) => x.name);
+  if (more.length) {
+    // у одного из товаров не указано, сколько упаковок, или товар записан дважды — состав неизвестен целиком
+    if (more.some((x) => !x.qty)) return null;
+    const parts = [part(pack ?? r.first, qty), ...more.map((x) => part(packLine(r.name, x.name!) ?? x.name!, x.qty!))];
+    return new Set(parts.map((p) => p.key)).size === parts.length ? parts : null;
+  }
   if (named !== null && named !== qty) return null;
   if (pack) return [part(pack, qty)];
   const text = plainKey(r.name);

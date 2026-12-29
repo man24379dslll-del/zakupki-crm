@@ -43,6 +43,15 @@ const GOODS = [PERMS.whGoods];
 
 export const CHANGELOG: Release[] = [
   {
+    version: "2026-12-29-warehouse-kits",
+    date: "2026-12-29",
+    module: "warehouse",
+    title: "наборы из трёх товаров",
+    items: [
+      { need: GOODS, text: "Если в наборе СРМ три разных товара, программа списывает все три. Состав набора виден в «Настройке» → «Все связи и справочник наборов»: найдите набор и нажмите «Изменить»." },
+    ],
+  },
+  {
     version: "2026-12-28-stock-14-days",
     date: "2026-12-28",
     module: "stock",
