@@ -3,7 +3,7 @@ import { CalendarDays } from "lucide-react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { can, canReviewGoods, isWarehouseRole, PERMS, seesAllContracts, seesFin, type SessionUser } from "@/lib/permissions";
+import { can, canReviewGoods, onlyModule, PERMS, seesAllContracts, seesFin, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
 import { InModule, ModuleLink, ModuleSwitcher, NavLinks, OnPage, type NavItem } from "./nav";
@@ -39,8 +39,8 @@ async function counters(u: SessionUser) {
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser("anyRole");
-  // роли склада: ни закупок, ни общего поиска
-  const onlyWarehouse = isWarehouseRole(u.role);
+  // роли одного модуля (склад, «Фин СРМ»): ни закупок, ни общего поиска
+  const only = onlyModule(u.role);
   await Promise.all([ensureTaskReminders(u.id), ensureContractReminders(), ensureCountReminders()]);
   const c = await counters(u);
 
@@ -58,10 +58,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (can(u, PERMS.statsViewAll)) items.push({ href: "/analytics", label: "Аналитика", icon: "chart" });
   items.push({ href: "/help", label: "Инструкция", icon: "book" });
 
-  const modules: ModuleKey[] = onlyWarehouse ? [] : ["purchases"];
+  const modules: ModuleKey[] = only ? [] : ["purchases"];
   const stockView = can(u, PERMS.stockView);
   const stockCount = can(u, PERMS.stockEdit);
-  if ((stockView || stockCount) && !onlyWarehouse) modules.push("stock");
+  if ((stockView || stockCount) && !only) modules.push("stock");
   // склад Балашихи: сотрудники и зарплата; суммы — отдельным правом
   const whItems: NavItem[] = [];
   if (can(u, PERMS.whGoods))
@@ -101,10 +101,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     finItems.push({ href: "/fin/help", label: "Инструкция", icon: "book" });
   }
   // пользователи — отдельный модуль: открываются из любого модуля, без переключения
-  if (can(u, PERMS.usersManage) && !onlyWarehouse) modules.push("users");
+  if (can(u, PERMS.usersManage) && !only) modules.push("users");
   // настройки, журнал и удалённые — общие для всех модулей
   const settingsItems: NavItem[] = settingsSections(u).map((s) => ({ href: `/settings/${s.key}`, label: s.label, icon: s.icon }));
-  if (settingsItems.length && !onlyWarehouse) modules.push("settings");
+  if (settingsItems.length && !only) modules.push("settings");
   const userItems: NavItem[] = [{ href: "/users", label: "Пользователи", icon: "users" }];
   const stockItems: NavItem[] = stockView
     ? [
@@ -132,8 +132,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="text-sm font-semibold">CRM закупок</div>
       </div>
       <ModuleSwitcher allowed={modules} inMenu />
-      {onlyWarehouse ? (
-        <NavLinks items={whItems} />
+      {only ? (
+        <NavLinks items={only === "fin" ? finItems : whItems} />
       ) : (
         <>
           <InModule module="purchases">
@@ -181,14 +181,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       )}
       <header className="sticky top-0 z-30 flex items-center print:hidden gap-2 border-b border-slate-200 bg-white/90 px-3 py-2 backdrop-blur sm:px-6">
         <MobileNavToggle>{sidebar}</MobileNavToggle>
-        {onlyWarehouse ? <div className="flex-1" /> : <><form action="/search" className="min-w-0 flex-1">
+        {only ? <div className="flex-1" /> : <><form action="/search" className="min-w-0 flex-1">
           <input name="q" placeholder="Поиск: № заказа, счёт, поставщик, товар" className="w-full max-w-md rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm focus:border-brand-500 focus:bg-white focus:outline-none" />
         </form>
         <Link href="/calendar" className={btnClass("secondary", "sm")} title="Календарь поставок">
           <CalendarDays size={16} strokeWidth={1.8} className="text-brand-600" />
           <span className="hidden sm:inline">Календарь поставок</span>
         </Link></>}
-        {canEdit && !onlyWarehouse && (
+        {canEdit && !only && (
           <InModule module="purchases">
           <div className="hidden gap-1.5 md:flex">
             <Link href="/orders/new" className={btnClass("primary", "sm")}>

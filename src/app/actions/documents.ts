@@ -13,7 +13,7 @@ import type { ActionResult } from "@/components/client";
 
 export async function uploadDocumentAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
-    const u = await requireUser();
+    const u = await requireUser("anyRole");
     const entityType = String(fd.get("entityType"));
     // «Наблюдатель» может вести кассу: там решает право модуля
     if (u.role === "VIEWER" && entityType !== "fin_request") throw new UserError("Наблюдатель не может загружать документы");
@@ -29,7 +29,7 @@ export async function uploadDocumentAction(_: ActionResult, fd: FormData): Promi
 
 export async function deleteDocumentAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
-    const u = await requireUser();
+    const u = await requireUser("anyRole");
     const [d] = await db.select().from(schema.documents).where(eq(schema.documents.id, String(fd.get("id"))));
     if (!d) throw new UserError("Документ не найден");
     await assertEntityAccess(u, d.entityType, d.entityId, true);

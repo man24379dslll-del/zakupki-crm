@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { db, schema } from "@/db";
-import { can, effectivePerms, isWarehouseRole, type Perm, type SessionUser } from "./permissions";
+import { can, effectivePerms, onlyModule, permsFor, type Perm, type SessionUser } from "./permissions";
 
 const COOKIE = "crm_session";
 const SESSION_DAYS = 14;
@@ -60,16 +60,17 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
     name: row.u.name,
     login: row.u.login,
     role: row.r.code,
-    perms: effectivePerms(row.r.permissions, row.u.extraPermissions, row.u.revokedPermissions),
+    perms: new Set(permsFor(row.r.code, effectivePerms(row.r.permissions, row.u.extraPermissions, row.u.revokedPermissions))),
   };
 });
 
-/** Для страниц: нет сессии → на вход. Роль «Склад» по умолчанию не пускаем: у неё открыт только модуль «Склады».
- *  "anyRole" — для общих страниц (профиль, уведомления) и там, где дальше проверяется право */
-export async function requireUser(who?: "anyRole"): Promise<SessionUser> {
+/** Для страниц: нет сессии → на вход. Роли одного модуля (склад, «Фин СРМ») по умолчанию не пускаем, ведём в их модуль.
+ *  "fin" — страницы «Фин СРМ»; "anyRole" — для общих страниц (профиль, уведомления) и там, где дальше проверяется право */
+export async function requireUser(who?: "anyRole" | "fin"): Promise<SessionUser> {
   const u = await getCurrentUser();
   if (!u) redirect("/login");
-  if (isWarehouseRole(u.role) && who !== "anyRole") redirect("/warehouse");
+  const only = onlyModule(u.role);
+  if (only && who !== "anyRole" && who !== only) redirect(`/${only}`);
   return u;
 }
 

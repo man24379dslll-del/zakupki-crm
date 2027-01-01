@@ -69,13 +69,14 @@ export const PERM_LABELS: Record<Perm, string> = {
 };
 
 const ALL = Object.values(PERMS) as Perm[];
-/** Модули «Остатки», «Склады» и «Фин СРМ» пока тестовые: руководителю — только по галочке. Из ролей «Склады» есть лишь у начальника склада */
+/** Модули «Остатки», «Склады» и «Фин СРМ» пока тестовые: руководителю — только по галочке. Из ролей «Склады» есть лишь у начальника склада, «Фин СРМ» — у роли «Фин СРМ» */
 const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan, PERMS.finWork, PERMS.finAll, PERMS.finManage];
 
-export type Role = "ADMIN" | "BUYER" | "VIEWER" | "WAREHOUSE" | "WAREHOUSE_HEAD";
-/** Роли склада: видят только модуль «Склады», остальное закрывает requireUser() */
-export const WAREHOUSE_ROLES = ["WAREHOUSE", "WAREHOUSE_HEAD"] as const satisfies readonly Role[];
-export const isWarehouseRole = (r: Role) => (WAREHOUSE_ROLES as readonly Role[]).includes(r);
+export type Role = "ADMIN" | "BUYER" | "VIEWER" | "WAREHOUSE" | "WAREHOUSE_HEAD" | "FIN";
+/** Роли одного модуля: видят только его, остальное закрывает requireUser() */
+const ROLE_MODULE: Partial<Record<Role, "warehouse" | "fin">> = { WAREHOUSE: "warehouse", WAREHOUSE_HEAD: "warehouse", FIN: "fin" };
+export const onlyModule = (r: Role) => ROLE_MODULE[r] ?? null;
+export const isWarehouseRole = (r: Role) => onlyModule(r) === "warehouse";
 
 export const ROLE_DEFAULTS: Record<Role, { name: string; perms: Perm[] }> = {
   ADMIN: { name: "Администратор / Руководитель", perms: ALL.filter((p) => !BY_HAND.includes(p)) },
@@ -85,6 +86,8 @@ export const ROLE_DEFAULTS: Record<Role, { name: string; perms: Perm[] }> = {
   WAREHOUSE: { name: "Склад", perms: [] },
   // весь склад, кроме сумм: зарплата — отдельной галочкой
   WAREHOUSE_HEAD: { name: "Начальник склада", perms: [PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPlan] },
+  // своя касса; видеть все и согласовывать — галочкой
+  FIN: { name: "Фин СРМ", perms: [PERMS.finWork] },
 };
 
 /** Права, которые руководитель может выдать закупщику/наблюдателю дополнительно */
@@ -109,6 +112,9 @@ export const seesAllContracts = (u: SessionUser) => can(u, PERMS.contractsViewAl
 export const FIN_PERMS: Perm[] = [PERMS.finWork, PERMS.finAll, PERMS.finManage];
 export const seesFin = (u: SessionUser) => !isWarehouseRole(u.role) && FIN_PERMS.some((p) => can(u, p));
 export const seesAllFin = (u: SessionUser) => !isWarehouseRole(u.role) && (can(u, PERMS.finAll) || can(u, PERMS.finManage));
+
+/** Права, которые могут быть у роли. Роли «Фин СРМ» чужие модули не открыть и галочкой */
+export const permsFor = (role: Role, perms: Iterable<string>) => (role === "FIN" ? [...perms].filter((p) => (FIN_PERMS as string[]).includes(p)) : [...perms]);
 
 /** Новые товары из СРМ подтверждает руководитель, которому выдан модуль «Остатки» */
 export const canReviewGoods = (u: { role: string; perms: Set<string> }) => u.role === "ADMIN" && u.perms.has(PERMS.stockEdit);

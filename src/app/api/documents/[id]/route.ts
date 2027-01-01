@@ -1,7 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { getCurrentUser } from "@/lib/auth";
-import { isWarehouseRole } from "@/lib/permissions";
 import { assertEntityAccess } from "@/lib/services/documents";
 import { getFile } from "@/lib/storage";
 
@@ -9,7 +8,6 @@ import { getFile } from "@/lib/storage";
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const u = await getCurrentUser();
   if (!u) return new Response("Требуется вход", { status: 401 });
-  if (isWarehouseRole(u.role)) return new Response("Нет доступа", { status: 403 });
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) return new Response("Не найдено", { status: 404 });
   const [d] = await db.select().from(schema.documents).where(and(eq(schema.documents.id, id), isNull(schema.documents.deletedAt)));

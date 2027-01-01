@@ -2,7 +2,7 @@ import Link from "next/link";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requirePagePerm } from "@/lib/auth";
-import { effectivePerms, GRANTABLE, PERM_GROUPS, PERMS, PERM_LABELS, ROLE_DEFAULTS } from "@/lib/permissions";
+import { effectivePerms, GRANTABLE, PERM_GROUPS, PERMS, PERM_LABELS, permsFor, ROLE_DEFAULTS, type Role } from "@/lib/permissions";
 
 const ALL_PERMS = Object.values(PERMS);
 import { fmtDateTime, ROLE_LABEL } from "@/lib/format";
@@ -12,20 +12,22 @@ import { createUserAction, deleteUserAction, resetPasswordAction, toggleBlockAct
 
 export const metadata = { title: "Пользователи" };
 
-type U = { id: string; role: string; role_perms: string[]; extra_permissions: string[]; revoked_permissions: string[] };
+type U = { id: string; role: Role; role_perms: string[]; extra_permissions: string[]; revoked_permissions: string[] };
 
 /** Права сотрудника: галочки — итоговые права; «по роли» — что даёт роль, его можно снять (и у руководителя) */
 function PermsEditor({ user: u }: { user: U }) {
   const eff = effectivePerms(u.role_perms, u.extra_permissions, u.revoked_permissions);
+  // роли «Фин СРМ» права других модулей не выдаются — и галочек их нет
+  const groups = PERM_GROUPS.map((g) => ({ ...g, perms: permsFor(u.role, g.perms) as typeof g.perms })).filter((g) => g.perms.length);
   const changed = u.extra_permissions.length + u.revoked_permissions.length;
   return (
     <details className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 sm:col-span-2 lg:col-span-6" open={u.role !== "ADMIN"}>
       <summary className="cursor-pointer text-xs font-medium text-slate-700">
-        Права доступа: {eff.size} из {ALL_PERMS.length}
+        Права доступа: {eff.size} из {permsFor(u.role, ALL_PERMS).length}
         {changed > 0 && <span className="ml-2 text-amber-700">изменены относительно роли</span>}
       </summary>
       <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {PERM_GROUPS.map((g) => (
+        {groups.map((g) => (
           <div key={g.title}>
             <div className="mb-1 text-xs font-semibold text-slate-500">{g.title}</div>
             {g.perms.map((p) => (
@@ -53,7 +55,7 @@ export default async function UsersPage() {
       (SELECT COUNT(*) FROM purchase_orders o WHERE o.buyer_id = u.id AND o.deleted_at IS NULL)::int AS orders,
       (SELECT string_agg(s.name, ', ') FROM supplier_buyers sb JOIN suppliers s ON s.id = sb.supplier_id WHERE sb.user_id = u.id) AS suppliers
     FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL ORDER BY u.is_active DESC, r.code, u.name`);
-  const users = res.rows as { id: string; login: string; name: string; email: string | null; phone: string | null; position: string | null; role: string; role_perms: string[]; extra_permissions: string[]; revoked_permissions: string[]; is_active: boolean; last_login_at: string | null; orders: number; suppliers: string | null }[];
+  const users = res.rows as { id: string; login: string; name: string; email: string | null; phone: string | null; position: string | null; role: Role; role_perms: string[]; extra_permissions: string[]; revoked_permissions: string[]; is_active: boolean; last_login_at: string | null; orders: number; suppliers: string | null }[];
   return (
     <>
       <PageHeader help={"users"} title="Пользователи и права" subtitle="Закупщик видит только свои заказы и показатели, пока ему не выдано право «Видеть заказы всех закупщиков»" />
@@ -116,7 +118,7 @@ export default async function UsersPage() {
       <Card title="Права ролей по умолчанию" className="mt-4">
         <ul className="space-y-1 text-sm">
           {Object.entries(ROLE_DEFAULTS).map(([k, r]) => (
-            <li key={k}><b>{r.name}:</b> {k === "ADMIN" ? "все права, кроме тестовых модулей «Остатки», «Склады» и «Фин СРМ» (у конкретного руководителя можно снять любые, кроме последнего права управлять пользователями)" : k === "WAREHOUSE" ? "видит только модуль «Склады» и в нём — только отмеченное галочками; закупок не видит" : k === "WAREHOUSE_HEAD" ? "видит только модуль «Склады»: остатки товара, возвраты, сотрудников с табелем и выработкой, план. Зарплата — только отдельной галочкой; закупок не видит" : r.perms.map((p) => PERM_LABELS[p]).join("; ") || "только просмотр (своих данных и справочников)"}</li>
+            <li key={k}><b>{r.name}:</b> {k === "ADMIN" ? "все права, кроме тестовых модулей «Остатки», «Склады» и «Фин СРМ» (у конкретного руководителя можно снять любые, кроме последнего права управлять пользователями)" : k === "WAREHOUSE" ? "видит только модуль «Склады» и в нём — только отмеченное галочками; закупок не видит" : k === "WAREHOUSE_HEAD" ? "видит только модуль «Склады»: остатки товара, возвраты, сотрудников с табелем и выработкой, план. Зарплата — только отдельной галочкой; закупок не видит" : k === "FIN" ? "видит только модуль «Фин СРМ» и в нём — назначенную ему кассу: заявки, переводы, деньги по заказам. Видеть все кассы, согласовывать и настраивать — галочками; закупок не видит" : r.perms.map((p) => PERM_LABELS[p]).join("; ") || "только просмотр (своих данных и справочников)"}</li>
           ))}
         </ul>
       </Card>

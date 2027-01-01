@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { and, eq, ne } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { clientIp, hashPassword, requirePerm } from "@/lib/auth";
-import { effectivePerms, GRANTABLE, permDelta, PERMS, PERM_LABELS, type Perm, type Role } from "@/lib/permissions";
+import { effectivePerms, GRANTABLE, permDelta, PERMS, permsFor, PERM_LABELS, type Perm, type Role } from "@/lib/permissions";
 import { logActivity } from "@/lib/audit";
 import { fstr, safe, UserError } from "@/lib/forms";
 import { isEmail } from "@/lib/mail-text";
@@ -26,13 +26,14 @@ export async function createUserAction(_: ActionResult, fd: FormData): Promise<A
     const name = fstr(fd.get("name"));
     if (!login || !/^[a-z0-9._-]{3,32}$/.test(login)) throw new UserError("Логин: 3–32 символа, латиница, цифры, точка, дефис");
     if (!name) throw new UserError("Укажите ФИО");
-    const roleCode = (fstr(fd.get("role")) ?? "BUYER") as "BUYER";
+    const roleCode = (fstr(fd.get("role")) ?? "BUYER") as Role;
     const [role] = await db.select().from(schema.roles).where(eq(schema.roles.code, roleCode));
     const [ex] = await db.select().from(schema.users).where(eq(schema.users.login, login));
     if (ex) throw new UserError(ex.deletedAt ? `Логин занят удалённым сотрудником ${ex.name} — восстановите его в Настройки → Удалённые или выберите другой логин` : "Такой логин уже занят");
     const password = fstr(fd.get("password")) ?? genPassword();
     if (password.length < 8) throw new UserError("Пароль — не короче 8 символов");
-    const extra = fd.getAll("perm").map(String).filter((p) => GRANTABLE.includes(p as Perm));
+    const extra = fd.getAll("perm").map(String).filter((p) => GRANTABLE.includes(p as Perm) && !role.permissions.includes(p));
+    if (permsFor(roleCode, extra).length < extra.length) throw new UserError("Роль «Фин СРМ» видит только свой модуль: снимите галочки остальных прав");
     const [nu] = await db
       .insert(schema.users)
       .values({ login, name, email: email(fd), phone: fstr(fd.get("phone")), position: fstr(fd.get("position")), passwordHash: await hashPassword(password), roleId: role.id, extraPermissions: extra, mustChangePassword: true })
@@ -54,7 +55,7 @@ export async function updateUserAction(_: ActionResult, fd: FormData): Promise<A
     const [role] = await db.select().from(schema.roles).where(eq(schema.roles.code, roleCode));
     // смена роли — права по умолчанию новой роли (галочки относились к старой); иначе — как отмечено
     const roleChanged = role.id !== t.u.roleId;
-    const { extra, revoked } = roleChanged ? { extra: [], revoked: [] } : permDelta(role.permissions, fd.getAll("perm").map(String));
+    const { extra, revoked } = roleChanged ? { extra: [], revoked: [] } : permDelta(role.permissions, permsFor(roleCode, fd.getAll("perm").map(String)));
     const after = effectivePerms(role.permissions, extra, revoked);
     if (id === u.id && !after.has(PERMS.usersManage)) throw new UserError("Нельзя снять с себя право «Управлять пользователями» — иначе вы потеряете доступ к этой странице");
     if (!after.has(PERMS.usersManage)) {

@@ -4,13 +4,16 @@ import { db, schema } from "@/db";
 import { AccessError } from "@/lib/auth";
 import { assertNotPending } from "./contract-approval";
 import { assertContractAccess } from "./contracts";
-import { can, PERMS, type SessionUser } from "@/lib/permissions";
+import { can, onlyModule, PERMS, type SessionUser } from "@/lib/permissions";
 import { assertOrderAccess } from "./orders";
 import { assertRequestAccess } from "./fin-access";
 import { canSeeTask } from "./tasks";
 
 /** Доступ к документам/комментариям определяется доступом к объекту, к которому они прикреплены */
 export async function assertEntityAccess(u: SessionUser, entityType: string, entityId: string, write = false) {
+  // роли одного модуля: складу файлы не нужны, «Фин СРМ» — только свои заявки
+  const only = onlyModule(u.role);
+  if (only && !(only === "fin" && entityType === "fin_request")) throw new AccessError();
   switch (entityType) {
     case "order":
       await assertOrderAccess(u, entityId, write);

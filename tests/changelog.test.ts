@@ -10,6 +10,7 @@ const list: Release[] = [
   { version: "s", date: "2026-12-28", module: "stock", title: "s", items: ["остатки"] },
   { version: "u", date: "2026-12-28", module: "users", title: "u", items: ["пользователи"] },
   { version: "set", date: "2026-12-28", module: "settings", title: "set", items: ["настройки"] },
+  { version: "f", date: "2026-12-28", module: "fin", title: "f", items: ["кассы"] },
   { version: "p", date: "2026-12-28", title: "p", items: ["закупки"] },
 ];
 const seen = (u: ReturnType<typeof user>) => releasesFor(u, list).map((r) => r.version).join(" ");
@@ -21,6 +22,8 @@ test("обновления: каждый видит только свои мод
   assert.equal(seen(user("ADMIN", PERMS.stockEdit, PERMS.whPay)), "w wp s u set p");
   assert.equal(seen(user("WAREHOUSE")), "", "без галочек склада показывать нечего");
   assert.equal(seen(user("WAREHOUSE", PERMS.whReturns, PERMS.stockView)), "w", "роли склада — только «Склады»");
+  assert.equal(seen(user("FIN", PERMS.stockView, PERMS.whReturns)), "f", "роль «Фин СРМ» — только свой модуль");
+  assert.equal(seen(user("BUYER", PERMS.finAll)), "f p");
   assert.deepEqual(releasesFor(user("WAREHOUSE_HEAD"), list), [{ version: "w", date: "2026-12-28", title: "w", module: "warehouse", items: ["общее"] }]);
 });
 

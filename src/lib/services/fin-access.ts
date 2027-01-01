@@ -19,7 +19,7 @@ export function deskScope(u: SessionUser, col: SQL, own = false) {
 
 /** Для страниц модуля */
 export async function finPage(manage = false) {
-  const u = await requireUser();
+  const u = await requireUser("fin");
   if (!seesFin(u) || (manage && !can(u, PERMS.finManage))) redirect(`/no-access?perm=${encodeURIComponent(manage ? PERMS.finManage : PERMS.finWork)}`);
   return u;
 }

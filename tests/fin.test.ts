@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { actionsFor, canEditRequest, deskFinder, handTable, hasBankNumber, nextStatus, nextTransfer, suggestDesk, sumMoney } from "../src/lib/fin/rules";
 import { toFinOrder } from "../src/lib/fin/orders";
+import { effectivePerms, FIN_PERMS, isWarehouseRole, onlyModule, PERMS, permsFor, ROLE_DEFAULTS, seesAllFin, seesFin } from "../src/lib/permissions";
 
 const work = { work: true, manage: false };
 const boss = { work: false, manage: true };
@@ -90,4 +91,17 @@ test("из заказа СРМ берутся только номер, обла�
   assert.equal(toFinOrder({ ...raw, warehouse: { code: "ru5" } }), null, "ПП не берём");
   assert.equal(toFinOrder({ ...raw, total_price: null })?.amount, null, "нет суммы — не ноль");
   assert.equal(toFinOrder({ ...raw, currency: "₴" })?.amount, null);
+});
+
+test("роль «Фин СРМ»: только свой модуль, чужие права не действуют", () => {
+  assert.deepEqual(ROLE_DEFAULTS.FIN.perms, [PERMS.finWork]);
+  assert.equal(onlyModule("FIN"), "fin");
+  assert.equal(onlyModule("WAREHOUSE"), "warehouse");
+  assert.equal(onlyModule("BUYER"), null);
+  assert.ok(!isWarehouseRole("FIN"));
+  const all = Object.values(PERMS);
+  assert.deepEqual(permsFor("FIN", all), FIN_PERMS, "даже если отмечено всё");
+  assert.equal(permsFor("BUYER", all).length, all.length);
+  const fin = { id: "1", name: "К", login: "k", role: "FIN" as const, perms: effectivePerms(ROLE_DEFAULTS.FIN.perms) };
+  assert.ok(seesFin(fin) && !seesAllFin(fin), "модуль открыт, чужие кассы — нет");
 });

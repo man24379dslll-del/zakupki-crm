@@ -1,5 +1,5 @@
 import type { ModuleKey } from "./modules";
-import { FIN_PERMS, isWarehouseRole, PERMS, type Perm, type Role } from "./permissions";
+import { FIN_PERMS, onlyModule, PERMS, type Perm, type Role } from "./permissions";
 
 /**
  * Что нового в программе, по всем модулям. Новая запись — сверху; после деплоя каждая ещё не объявленная версия
@@ -10,7 +10,7 @@ export interface Release {
   /** уникальный идентификатор, по нему запоминается, что версия уже объявлена */
   version: string;
   date: string;
-  /** чей это модуль; не указан — «Закупки» и общее, получают все, кроме ролей склада */
+  /** чей это модуль; не указан — «Закупки» и общее, получают все, кроме ролей одного модуля (склад, «Фин СРМ») */
   module?: ModuleKey;
   title: string;
   /** пункт с need видят только те, у кого есть хотя бы одно из этих прав */
@@ -26,12 +26,13 @@ const MODULE_NEED: Record<Exclude<ModuleKey, "purchases">, Perm[]> = {
   settings: [PERMS.settingsEdit, PERMS.auditView, PERMS.importRun, PERMS.deleteRecords],
 };
 
-/** Обновления, которые касаются сотрудника: его модули и права. Роли склада видят только «Склады» */
+/** Обновления, которые касаются сотрудника: его модули и права. Роли склада видят только «Склады», роль «Фин СРМ» — только свой модуль */
 export function releasesFor(u: { role: Role; perms: Set<string> }, list: Release[] = CHANGELOG) {
+  const only = onlyModule(u.role);
   const any = (need: Perm[]) => need.some((p) => u.perms.has(p));
   return list.flatMap((r) => {
     const module = r.module ?? "purchases";
-    if (module !== "warehouse" && isWarehouseRole(u.role)) return [];
+    if (only && module !== only) return [];
     if (module !== "purchases" && !any(MODULE_NEED[module])) return [];
     const items = r.items.flatMap((i) => (typeof i === "string" ? [i] : any(i.need) ? [i.text] : []));
     return items.length ? [{ version: r.version, date: r.date, title: r.title, module, items }] : [];
@@ -43,6 +44,16 @@ const STOCK_EDIT = [PERMS.stockEdit];
 const GOODS = [PERMS.whGoods];
 
 export const CHANGELOG: Release[] = [
+  {
+    version: "2027-01-01-fin-role",
+    date: "2027-01-01",
+    module: "users",
+    title: "роль «Фин СРМ»",
+    items: [
+      "Появилась роль «Фин СРМ» — для тех, кто ведёт кассы и не занимается закупками. Такой сотрудник видит только модуль «Фин СРМ»: ни заказов, ни поставщиков, ни задач.",
+      "Сразу после выбора роли он может вести свою кассу, остальные права модуля — галочками. Какая касса его — отметьте в «Фин СРМ» → «Настройка» → «Кассы».",
+    ],
+  },
   {
     version: "2027-01-01-fin",
     date: "2027-01-01",
