@@ -1133,6 +1133,139 @@ export const settings = pgTable("settings", {
   value: jsonb("value").notNull(),
 });
 
+// ---------- модуль «Фин СРМ» ----------
+/// касса — деньги на руках у ответственного или счёт. Остаток не хранится: start_sum на утро start_on + движение с этого дня
+export const finDesks = pgTable("fin_desks", {
+  id: id(),
+  name: text("name").notNull(),
+  key: text("key").notNull().unique(),
+  kind: text("kind").$type<"CASH" | "ACCOUNT">().notNull().default("CASH"),
+  /// склад Lucky Stock в этом городе
+  warehouseId: uuid("warehouse_id").references(() => stockWarehouses.id, { onDelete: "set null" }),
+  startOn: date("start_on").notNull(),
+  startSum: money("start_sum").notNull().default("0"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: created(),
+});
+
+/// кто ведёт кассу
+export const finDeskUsers = pgTable(
+  "fin_desk_users",
+  {
+    deskId: uuid("desk_id").notNull().references(() => finDesks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.deskId, t.userId] })],
+);
+
+/// в какую кассу приходят деньги по заказам области; city — исключение: город, который сдаёт в другую кассу
+export const finAreas = pgTable(
+  "fin_areas",
+  {
+    region: text("region").notNull(),
+    city: text("city").notNull().default(""),
+    deskId: uuid("desk_id").notNull().references(() => finDesks.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.region, t.city] })],
+);
+
+/// статьи прихода и расхода
+export const finArticles = pgTable(
+  "fin_articles",
+  {
+    id: id(),
+    direction: text("direction").$type<"IN" | "OUT">().notNull(),
+    name: text("name").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+  },
+  (t) => [uniqueIndex("fin_articles_name_idx").on(t.direction, t.name)],
+);
+
+/// заявка: приход или расход. В остаток входит только DONE, днём paid_on. Отмена — статусом, записи не удаляются
+export const finRequests = pgTable(
+  "fin_requests",
+  {
+    id: id(),
+    number: serial("number").notNull().unique(),
+    deskId: uuid("desk_id").notNull().references(() => finDesks.id),
+    direction: text("direction").$type<"IN" | "OUT">().notNull(),
+    articleId: uuid("article_id").notNull().references(() => finArticles.id),
+    amount: money("amount").notNull(),
+    /// за какой месяц: «2026-12»
+    period: text("period").notNull(),
+    /// когда нужно оплатить; у прихода — когда получили
+    dueOn: date("due_on").notNull(),
+    counterparty: text("counterparty"),
+    comment: text("comment"),
+    status: text("status").$type<"DRAFT" | "REVIEW" | "RETURNED" | "TO_PAY" | "DONE" | "REJECTED" | "CANCELLED">().notNull(),
+    /// orders — деньги по заказам СРМ, состав — fin_orders.request_id
+    source: text("source").$type<"manual" | "orders">().notNull().default("manual"),
+    paidOn: date("paid_on"),
+    paidById: uuid("paid_by_id").references(() => users.id),
+    decidedById: uuid("decided_by_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /// почему вернули, отклонили или отменили
+    note: text("note"),
+    version: integer("version").notNull().default(1),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [index("fin_requests_desk_idx").on(t.deskId, t.status), index("fin_requests_paid_idx").on(t.paidOn)],
+);
+
+/// перевод между кассами: ушёл — sent_on, получатель подтвердил — received_on
+export const finTransfers = pgTable(
+  "fin_transfers",
+  {
+    id: id(),
+    number: serial("number").notNull().unique(),
+    fromId: uuid("from_id").notNull().references(() => finDesks.id),
+    toId: uuid("to_id").notNull().references(() => finDesks.id),
+    amount: money("amount").notNull(),
+    sentOn: date("sent_on").notNull(),
+    receivedOn: date("received_on"),
+    status: text("status").$type<"PATH" | "DONE" | "CANCELLED">().notNull().default("PATH"),
+    comment: text("comment"),
+    createdById: uuid("created_by_id").references(() => users.id),
+    receivedById: uuid("received_by_id").references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [index("fin_transfers_from_idx").on(t.fromId), index("fin_transfers_to_idx").on(t.toId)],
+);
+
+/// доставленные заказы «Своей курьерской (л)», Лаки и ЗДР. Имён, телефонов и адресов клиентов нет и быть не должно. Обновление — src/lib/services/fin-sync.ts
+export const finOrders = pgTable(
+  "fin_orders",
+  {
+    /// номер заказа в СРМ
+    id: integer("id").primaryKey(),
+    channel: text("channel").$type<"ZDR" | "LAKI">().notNull(),
+    deliveredOn: date("delivered_on").notNull(),
+    region: text("region").notNull(),
+    city: text("city").notNull(),
+    /// null — сумму СРМ не дала, это не ноль
+    amount: money("amount"),
+    /// внесён в кассу этой заявкой: после этого СРМ его не меняет
+    requestId: uuid("request_id").references(() => finRequests.id),
+  },
+  (t) => [index("fin_orders_day_idx").on(t.deliveredOn), index("fin_orders_request_idx").on(t.requestId)],
+);
+
+/// пересчёт денег в кассе. expected — сколько показывала программа в ту минуту: это запись о событии, а не остаток
+export const finChecks = pgTable(
+  "fin_checks",
+  {
+    id: id(),
+    deskId: uuid("desk_id").notNull().references(() => finDesks.id),
+    counted: money("counted").notNull(),
+    expected: money("expected").notNull(),
+    comment: text("comment"),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [index("fin_checks_desk_idx").on(t.deskId, t.createdAt)],
+);
+
 // ---------- relations ----------
 export const usersRelations = relations(users, ({ one }) => ({ role: one(roles, { fields: [users.roleId], references: [roles.id] }) }));
 export const supplierRelations = relations(suppliers, ({ many }) => ({ buyers: many(supplierBuyers), orders: many(purchaseOrders), products: many(productSuppliers) }));

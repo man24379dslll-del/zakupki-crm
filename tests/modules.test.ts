@@ -5,6 +5,7 @@ import { moduleOf, withModule } from "../src/lib/modules";
 test("модуль: общие страницы остаются в том модуле, из которого открыты", () => {
   assert.equal(moduleOf("/warehouse/goods"), "warehouse");
   assert.equal(moduleOf("/stock"), "stock");
+  assert.equal(moduleOf("/fin/requests"), "fin");
   assert.equal(moduleOf("/orders"), "purchases");
   assert.equal(moduleOf("/orders", "stock"), "purchases", "у своих страниц модуль из адреса не берётся");
   assert.equal(moduleOf("/notifications", "warehouse"), "warehouse");

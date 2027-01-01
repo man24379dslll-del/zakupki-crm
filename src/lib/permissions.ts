@@ -29,6 +29,9 @@ export const PERMS = {
   whStaff: "warehouse.staff", // модуль «Склады»: сотрудники, табель, выработка, жалобы, график — без сумм
   whPay: "warehouse.pay", // модуль «Склады»: зарплата, авансы и тарифы
   whPlan: "warehouse.plan", // модуль «Склады»: план на смену
+  finWork: "fin.work", // «Фин СРМ»: вести назначенные кассы
+  finAll: "fin.all", // «Фин СРМ»: видеть все кассы, без изменений
+  finManage: "fin.manage", // «Фин СРМ»: все кассы, согласование, настройка
 } as const;
 
 export type Perm = (typeof PERMS)[keyof typeof PERMS];
@@ -60,11 +63,14 @@ export const PERM_LABELS: Record<Perm, string> = {
   "warehouse.staff": "Модуль «Склады»: сотрудники, табель, выработка, жалобы, график (без сумм)",
   "warehouse.pay": "Модуль «Склады»: видеть и считать зарплату, вносить авансы, менять тарифы",
   "warehouse.plan": "Модуль «Склады»: видеть и менять план",
+  "fin.work": "Модуль «Фин СРМ»: вести свою кассу — заявки, переводы, приём денег по заказам",
+  "fin.all": "Модуль «Фин СРМ»: видеть все кассы (только смотреть)",
+  "fin.manage": "Модуль «Фин СРМ»: согласовывать заявки, настраивать кассы (видит все кассы)",
 };
 
 const ALL = Object.values(PERMS) as Perm[];
-/** Модули «Остатки» и «Склады» пока тестовые: руководителю — только по галочке. Из ролей «Склады» есть лишь у начальника склада */
-const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
+/** Модули «Остатки», «Склады» и «Фин СРМ» пока тестовые: руководителю — только по галочке. Из ролей «Склады» есть лишь у начальника склада */
+const BY_HAND: Perm[] = [PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan, PERMS.finWork, PERMS.finAll, PERMS.finManage];
 
 export type Role = "ADMIN" | "BUYER" | "VIEWER" | "WAREHOUSE" | "WAREHOUSE_HEAD";
 /** Роли склада: видят только модуль «Склады», остальное закрывает requireUser() */
@@ -82,7 +88,7 @@ export const ROLE_DEFAULTS: Record<Role, { name: string; perms: Perm[] }> = {
 };
 
 /** Права, которые руководитель может выдать закупщику/наблюдателю дополнительно */
-export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.contractsViewAll, PERMS.contractsApprove, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan];
+export const GRANTABLE: Perm[] = [PERMS.ordersViewAll, PERMS.contractsViewAll, PERMS.contractsApprove, PERMS.statsViewAll, PERMS.tasksViewAll, PERMS.tasksAssign, PERMS.ordersCancel, PERMS.productsMerge, PERMS.auditView, PERMS.stockView, PERMS.stockEdit, PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan, PERMS.finWork, PERMS.finAll, PERMS.finManage];
 
 export interface SessionUser {
   id: string;
@@ -98,6 +104,11 @@ export function can(u: SessionUser | null | undefined, p: Perm): boolean {
 
 /** Договоры всех поставщиков: согласующий тоже должен их видеть */
 export const seesAllContracts = (u: SessionUser) => can(u, PERMS.contractsViewAll) || can(u, PERMS.contractsApprove);
+
+/** «Фин СРМ»: кому открыт модуль и кому видны все кассы. Ролям склада модуль закрыт */
+export const FIN_PERMS: Perm[] = [PERMS.finWork, PERMS.finAll, PERMS.finManage];
+export const seesFin = (u: SessionUser) => !isWarehouseRole(u.role) && FIN_PERMS.some((p) => can(u, p));
+export const seesAllFin = (u: SessionUser) => !isWarehouseRole(u.role) && (can(u, PERMS.finAll) || can(u, PERMS.finManage));
 
 /** Новые товары из СРМ подтверждает руководитель, которому выдан модуль «Остатки» */
 export const canReviewGoods = (u: { role: string; perms: Set<string> }) => u.role === "ADMIN" && u.perms.has(PERMS.stockEdit);
@@ -121,5 +132,6 @@ export const PERM_GROUPS: { title: string; perms: Perm[] }[] = [
   { title: "Задачи и аналитика", perms: [PERMS.tasksAssign, PERMS.tasksViewAll, PERMS.statsViewAll] },
   { title: "Модуль «Остатки» (тест)", perms: [PERMS.stockView, PERMS.stockEdit] },
   { title: "Модуль «Склады» (тест)", perms: [PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan] },
+  { title: "Модуль «Фин СРМ» (тест)", perms: FIN_PERMS },
   { title: "Управление", perms: [PERMS.usersManage, PERMS.auditView, PERMS.importRun, PERMS.deleteRecords, PERMS.settingsEdit] },
 ];

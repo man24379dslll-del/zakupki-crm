@@ -4,10 +4,10 @@ import { notFound } from "next/navigation";
 import { desc, eq, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { requirePagePerm, requireUser } from "@/lib/auth";
-import { can, PERMS, type SessionUser } from "@/lib/permissions";
+import { can, PERMS, seesAllFin, type SessionUser } from "@/lib/permissions";
 import { SETTINGS_SECTIONS } from "@/lib/settings-sections";
 import { listTrash, TRASH_MODULES } from "@/lib/services/trash";
-import { PAY_LOG } from "@/lib/audit";
+import { FIN_LOG, FIN_LOG_LIKE, PAY_LOG } from "@/lib/audit";
 import { fmtDate, fmtDateTime } from "@/lib/format";
 import { storageKind } from "@/lib/storage";
 import { Alert, Badge, Card, cn, Empty, Field, Input, PageHeader, Select, Table, Td, Th } from "@/components/ui";
@@ -80,13 +80,13 @@ async function ImportTab() {
   );
 }
 
-const ENTITY_LABEL: Record<string, string> = { legal: "Юрлицо", direction: "Направление", contract: "Договор", order: "Заказ", delivery: "Поставка", payment: "Оплата", supplier: "Поставщик", product: "Товар", task: "Задача", user: "Пользователь", import: "Импорт", settings: "Настройки", stock: "Остатки", warehouse: "Склад", [PAY_LOG]: "Зарплата склада" };
+const ENTITY_LABEL: Record<string, string> = { legal: "Юрлицо", direction: "Направление", contract: "Договор", order: "Заказ", delivery: "Поставка", payment: "Оплата", supplier: "Поставщик", product: "Товар", task: "Задача", user: "Пользователь", import: "Импорт", settings: "Настройки", stock: "Остатки", warehouse: "Склад", [PAY_LOG]: "Зарплата склада", [FIN_LOG.desk]: "Фин СРМ: касса", [FIN_LOG.request]: "Фин СРМ: заявка", [FIN_LOG.transfer]: "Фин СРМ: перевод", [FIN_LOG.setup]: "Фин СРМ: настройка" };
 const ACTION_LABEL: Record<string, string> = { create: "создание", update: "изменение", delete: "удаление", status: "статус", login: "вход", import: "импорт", rollback: "откат", restore: "восстановление", merge: "объединение", upload: "файл", delivery: "поставка", payment: "оплата" };
 
 async function AuditTab({ sp, u, canUndo, canPay }: { sp: SP; u: SessionUser; canUndo: boolean; canPay: boolean }) {
   const { page, limit, offset } = pageParams(sp, 100);
   // суммы зарплаты склада — только тем, у кого есть право на зарплату
-  const w = [canPay ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`, contractLogScope(u)];
+  const w = [canPay ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`, seesAllFin(u) ? sql`TRUE` : sql`l.entity_type NOT LIKE ${FIN_LOG_LIKE}`, contractLogScope(u)];
   const user = qp(sp, "user");
   if (user) w.push(sql`l.user_id = ${user}`);
   const et = qp(sp, "entity");

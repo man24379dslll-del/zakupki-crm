@@ -14,8 +14,9 @@ import type { ActionResult } from "@/components/client";
 export async function uploadDocumentAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   return safe(async () => {
     const u = await requireUser();
-    if (u.role === "VIEWER") throw new UserError("Наблюдатель не может загружать документы");
     const entityType = String(fd.get("entityType"));
+    // «Наблюдатель» может вести кассу: там решает право модуля
+    if (u.role === "VIEWER" && entityType !== "fin_request") throw new UserError("Наблюдатель не может загружать документы");
     const entityId = String(fd.get("entityId"));
     await assertEntityAccess(u, entityType, entityId, true);
     const files = formFiles(fd);

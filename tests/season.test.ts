@@ -14,9 +14,9 @@ test("отсчёт до Нового года", () => {
 });
 
 test("Открытка есть в каждом модуле, отсчёт общий, пожелание своё", () => {
-  const all = (["purchases", "stock", "warehouse", "users", "settings"] as const).map((m) => newYearGreeting("2026-12-23", m));
+  const all = (["purchases", "stock", "warehouse", "fin", "users", "settings"] as const).map((m) => newYearGreeting("2026-12-23", m));
   assert.deepEqual(new Set(all.map((g) => g.title)), new Set(["До Нового года 9 дней"]));
-  assert.equal(new Set(all.map((g) => g.text)).size, 5);
+  assert.equal(new Set(all.map((g) => g.text)).size, 6);
   assert.equal(newYearGreeting("2026-12-31", "stock").text, "Пусть в новом году товара хватает на каждом складе.");
   assert.equal(newYearGreeting("2027-01-01", "warehouse").text, "Пусть пересчёт сходится с первого раза.");
 });

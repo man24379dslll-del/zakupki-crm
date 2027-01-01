@@ -3,6 +3,10 @@ import { db, schema, type Tx } from "@/db";
 /** Записи журнала с суммами зарплаты и тарифами: показываются только тем, у кого есть право warehouse.pay */
 export const PAY_LOG = "warehouse_pay";
 
+/** Записи «Фин СРМ»: суммы касс видны только тем, кто видит все кассы (seesAllFin) */
+export const FIN_LOG = { desk: "fin_desk", request: "fin_request", transfer: "fin_transfer", setup: "fin_setup" } as const;
+export const FIN_LOG_LIKE = "fin\\_%";
+
 export type Changes = Record<string, [unknown, unknown]>;
 
 /** Сравнивает объект до/после и возвращает только изменённые поля */

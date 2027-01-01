@@ -3,7 +3,7 @@ import { CalendarDays } from "lucide-react";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { can, canReviewGoods, isWarehouseRole, PERMS, seesAllContracts, type SessionUser } from "@/lib/permissions";
+import { can, canReviewGoods, isWarehouseRole, PERMS, seesAllContracts, seesFin, type SessionUser } from "@/lib/permissions";
 import { logoutAction } from "@/app/actions/common";
 import { MobileNavToggle } from "@/components/client";
 import { InModule, ModuleLink, ModuleSwitcher, NavLinks, OnPage, type NavItem } from "./nav";
@@ -11,6 +11,7 @@ import type { ModuleKey } from "@/lib/modules";
 import { ensureTaskReminders } from "@/lib/services/reminders";
 import { ensureContractReminders } from "@/lib/services/contracts";
 import { ensureCountReminders } from "@/lib/services/counts";
+import { deskScope } from "@/lib/services/fin-access";
 import { orderScope, ORDER_STATS, OVERDUE_SQL } from "@/lib/services/orders";
 import { addDays, ROLE_LABEL, today } from "@/lib/format";
 import { settingsSections } from "@/lib/settings-sections";
@@ -29,8 +30,11 @@ async function counters(u: SessionUser) {
       (SELECT COUNT(*) FROM tasks WHERE deleted_at IS NULL AND ((assignee_id = ${u.id} AND status IN ('NEW','IN_PROGRESS','WAITING')) OR (creator_id = ${u.id} AND assignee_id <> ${u.id} AND status = 'REVIEW')))::int AS tasks,
       (SELECT COUNT(*) FROM notifications WHERE user_id = ${u.id} AND read_at IS NULL)::int AS notif,
       (SELECT COUNT(*) FROM wh_returns WHERE ${can(u, PERMS.whReturns)} AND deleted_at IS NULL AND processed_on IS NULL AND received_on < ${addDays(d, -RETURN_DAYS)}::date)::int AS returns,
-      (SELECT COUNT(*) FROM stock_products WHERE ${canReviewGoods(u)} AND is_new)::int AS new_goods`);
-  return res.rows[0] as { overdue: number; tasks: number; notif: number; returns: number; new_goods: number };
+      (SELECT COUNT(*) FROM stock_products WHERE ${canReviewGoods(u)} AND is_new)::int AS new_goods,
+      -- «Фин СРМ»: руководителю — заявки на согласовании, остальным — деньги в пути к их кассам
+      (SELECT COUNT(*) FROM fin_requests WHERE ${can(u, PERMS.finManage) && seesFin(u)} AND status = 'REVIEW')::int AS fin_review,
+      (SELECT COUNT(*) FROM fin_transfers t WHERE ${can(u, PERMS.finWork) && seesFin(u)} AND t.status = 'PATH' AND ${deskScope(u, sql`t.to_id`, true)})::int AS fin_path`);
+  return res.rows[0] as { overdue: number; tasks: number; notif: number; returns: number; new_goods: number; fin_review: number; fin_path: number };
 }
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -83,6 +87,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     modules.push("warehouse");
     whItems.push({ href: "/warehouse/help", label: "Инструкция", icon: "book" });
   }
+  // «Фин СРМ»: кассы городов; какие кассы видны — решает deskScope
+  const finItems: NavItem[] = [];
+  if (seesFin(u)) {
+    modules.push("fin");
+    finItems.push(
+      { href: "/fin", label: "Кассы", icon: "fin" },
+      { href: "/fin/requests", label: "Заявки", icon: "orders", badge: c.fin_review, badgeTone: "red" },
+      { href: "/fin/transfers", label: "Переводы", icon: "moves", badge: c.fin_path, badgeTone: "red" },
+      { href: "/fin/handover", label: "Деньги по заказам", icon: "handover" },
+    );
+    if (can(u, PERMS.finManage)) finItems.push({ href: "/fin/setup", label: "Настройка", icon: "sliders" });
+    finItems.push({ href: "/fin/help", label: "Инструкция", icon: "book" });
+  }
   // пользователи — отдельный модуль: открываются из любого модуля, без переключения
   if (can(u, PERMS.usersManage) && !onlyWarehouse) modules.push("users");
   // настройки, журнал и удалённые — общие для всех модулей
@@ -127,6 +144,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </InModule>
           <InModule module="warehouse">
             <NavLinks items={whItems} />
+          </InModule>
+          <InModule module="fin">
+            <NavLinks items={finItems} />
           </InModule>
           <InModule module="users">
             <NavLinks items={userItems} />
@@ -194,7 +214,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <main className={`mx-auto max-w-[1400px] px-3 py-5 sm:px-6 print:max-w-none print:p-0 ${rail ? "lg:px-3 2xl:px-6" : ""}`}>
         {/* открытка — на первой странице каждого модуля; в «Закупках» она на главной, под приветствием */}
         {ny &&
-          ([["stock", stockItems], ["warehouse", whItems], ["users", userItems], ["settings", settingsItems]] as const).map(([m, list]) => (
+          ([["stock", stockItems], ["warehouse", whItems], ["fin", finItems], ["users", userItems], ["settings", settingsItems]] as const).map(([m, list]) => (
             <OnPage key={m} href={list[0]?.href}>
               <NewYearBanner {...newYearGreeting(today(), m)} />
             </OnPage>

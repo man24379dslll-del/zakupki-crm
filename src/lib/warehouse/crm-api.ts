@@ -21,7 +21,8 @@ const GAP = 1300;
 const g = globalThis as unknown as { __ordersNext?: number };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function call<T>(cfg: OrdersConfig, name: string, args: Record<string, unknown>): Promise<T> {
+/** Общий темп запросов для «Складов» и «Фин СРМ» */
+export async function call<T>(cfg: OrdersConfig, name: string, args: Record<string, unknown>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     const at = Math.max(g.__ordersNext ?? 0, Date.now());
     g.__ordersNext = at + GAP;

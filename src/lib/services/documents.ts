@@ -6,6 +6,7 @@ import { assertNotPending } from "./contract-approval";
 import { assertContractAccess } from "./contracts";
 import { can, PERMS, type SessionUser } from "@/lib/permissions";
 import { assertOrderAccess } from "./orders";
+import { assertRequestAccess } from "./fin-access";
 import { canSeeTask } from "./tasks";
 
 /** Доступ к документам/комментариям определяется доступом к объекту, к которому они прикреплены */
@@ -42,6 +43,9 @@ export async function assertEntityAccess(u: SessionUser, entityType: string, ent
       if (!(await canSeeTask(u, t))) throw new AccessError();
       return;
     }
+    case "fin_request":
+      await assertRequestAccess(u, entityId, write);
+      return;
     default:
       throw new AccessError("Неверный объект");
   }
@@ -52,5 +56,5 @@ export async function entityPath(type: string, id: string) {
     const [c] = await db.select({ p: schema.supplierContracts.parentId }).from(schema.supplierContracts).where(eq(schema.supplierContracts.id, id));
     return `/contracts/${c?.p ?? id}`;
   }
-  return { order: `/orders/${id}`, supplier: `/suppliers/${id}`, task: `/tasks/${id}` }[type] ?? "/";
+  return { order: `/orders/${id}`, supplier: `/suppliers/${id}`, task: `/tasks/${id}`, fin_request: `/fin/requests/${id}` }[type] ?? "/";
 }

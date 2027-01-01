@@ -3,9 +3,9 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import clsx from "clsx";
 import { moduleOf, withModule, type ModuleKey } from "@/lib/modules";
-import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard, Undo2, FileUp, FileSignature, BookMarked, History, Trash2, PackagePlus } from "lucide-react";
+import { Home, ClipboardList, Truck, Building2, Package, Wallet, CheckSquare, BarChart3, Users, Settings, BookOpen, Boxes, Send, SlidersHorizontal, ShoppingCart, FileText, Contact, ClipboardCheck, FileMinus, Warehouse, Clock, PackageCheck, MessageSquareWarning, CalendarRange, Target, Banknote, Tags, IdCard, Undo2, FileUp, FileSignature, BookMarked, History, Trash2, PackagePlus, Landmark, ArrowLeftRight, HandCoins } from "lucide-react";
 
-const icons = { new: PackagePlus, home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard, returns: Undo2, upload: FileUp, contract: FileSignature, refs: BookMarked, history: History, trash: Trash2 };
+const icons = { new: PackagePlus, home: Home, orders: ClipboardList, truck: Truck, building: Building2, box: Package, wallet: Wallet, check: CheckSquare, chart: BarChart3, users: Users, settings: Settings, book: BookOpen, boxes: Boxes, send: Send, sliders: SlidersHorizontal, cart: ShoppingCart, file: FileText, contact: Contact, count: ClipboardCheck, writeoff: FileMinus, warehouse: Warehouse, clock: Clock, output: PackageCheck, complaint: MessageSquareWarning, schedule: CalendarRange, plan: Target, pay: Banknote, tariff: Tags, staff: IdCard, returns: Undo2, upload: FileUp, contract: FileSignature, refs: BookMarked, history: History, trash: Trash2, fin: Landmark, moves: ArrowLeftRight, handover: HandCoins };
 export type NavItem = { href: string; label: string; icon: keyof typeof icons; badge?: number; badgeTone?: "red" };
 
 /** Модули программы. Новый модуль: добавить сюда и в src/lib/modules.ts, его меню — в layout.tsx, право доступа — в permissions.ts */
@@ -13,6 +13,7 @@ const MODULES: { key: ModuleKey; href: string; label: string; icon: keyof typeof
   { key: "purchases", href: "/", label: "Закупки", icon: "cart" },
   { key: "stock", href: "/stock", label: "Остатки", icon: "boxes" },
   { key: "warehouse", href: "/warehouse", label: "Склады", icon: "warehouse" },
+  { key: "fin", href: "/fin", label: "Фин СРМ", icon: "fin" },
   { key: "users", href: "/users", label: "Пользо\u00adватели", icon: "users" }, // мягкий перенос: в полосе справа не помещается
   { key: "settings", href: "/settings", label: "Настройки", icon: "settings" },
 ];
@@ -74,7 +75,7 @@ export function NavLinks({ items }: { items: NavItem[] }) {
   return (
     <nav className="space-y-0.5 px-2">
       {items.map((it) => {
-        const active = it.href === "/" ? path === "/" : it.href === "/stock" ? path === "/stock" || /^\/stock\/[wp]\//.test(path) : it.href === "/warehouse/goods" ? path === it.href || /^\/warehouse\/goods\/(p|moves)(\/|$)/.test(path) : it.href === "/warehouse/goods/setup" ? /^\/warehouse\/goods\/(setup|crm)(\/|$)/.test(path) : path.startsWith(it.href);
+        const active = it.href === "/" ? path === "/" : it.href === "/stock" ? path === "/stock" || /^\/stock\/[wp]\//.test(path) : it.href === "/warehouse/goods" ? path === it.href || /^\/warehouse\/goods\/(p|moves)(\/|$)/.test(path) : it.href === "/warehouse/goods/setup" ? /^\/warehouse\/goods\/(setup|crm)(\/|$)/.test(path) : it.href === "/fin" ? path === "/fin" || path.startsWith("/fin/desks/") : path.startsWith(it.href);
         const Icon = icons[it.icon];
         return (
           <Link

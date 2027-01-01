@@ -1,5 +1,5 @@
 import type { ModuleKey } from "./modules";
-import { isWarehouseRole, PERMS, type Perm, type Role } from "./permissions";
+import { FIN_PERMS, isWarehouseRole, PERMS, type Perm, type Role } from "./permissions";
 
 /**
  * Что нового в программе, по всем модулям. Новая запись — сверху; после деплоя каждая ещё не объявленная версия
@@ -21,6 +21,7 @@ export interface Release {
 const MODULE_NEED: Record<Exclude<ModuleKey, "purchases">, Perm[]> = {
   stock: [PERMS.stockView, PERMS.stockEdit],
   warehouse: [PERMS.whGoods, PERMS.whReturns, PERMS.whStaff, PERMS.whPay, PERMS.whPlan],
+  fin: FIN_PERMS,
   users: [PERMS.usersManage],
   settings: [PERMS.settingsEdit, PERMS.auditView, PERMS.importRun, PERMS.deleteRecords],
 };
@@ -42,6 +43,18 @@ const STOCK_EDIT = [PERMS.stockEdit];
 const GOODS = [PERMS.whGoods];
 
 export const CHANGELOG: Release[] = [
+  {
+    version: "2027-01-01-fin",
+    date: "2027-01-01",
+    module: "fin",
+    title: "кассы городов — первый выпуск",
+    items: [
+      "Появился тестовый модуль «Фин СРМ»: кнопка на полосе справа, на телефоне — вверху меню. Он показывает, сколько денег должно быть в каждой кассе.",
+      "«Деньги по заказам»: программа сама берёт из СРМ доставленные заказы «Своей курьерской (л)», Лаки и ЗДР, и показывает, сколько ещё не внесли в кассу.",
+      "«Заявки» — расходы с согласованием и чеками, «Переводы» — деньги между кассами с подтверждением получателя.",
+      { need: [PERMS.finManage], text: "С чего начать: «Настройка» → создайте кассы, назначьте, кто их ведёт, и выберите, какая область куда сдаёт деньги. По шагам — в «Инструкции», раздел «Первый запуск»." },
+    ],
+  },
   {
     version: "2026-12-29-warehouse-lines",
     date: "2026-12-29",

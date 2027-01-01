@@ -1,7 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
-import { logActivity, PAY_LOG } from "@/lib/audit";
+import { FIN_LOG_LIKE, logActivity, PAY_LOG } from "@/lib/audit";
 import { docTitle } from "@/lib/contracts";
 import { fmtDate, fmtMoney, orderNo } from "@/lib/format";
 import { deliveryHeadline } from "@/lib/history";
@@ -45,7 +45,7 @@ export async function undoPlan(userId: string, day: string, canPay: boolean, tx:
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
   const [u] = (await tx.execute(sql`SELECT id, name FROM users WHERE id = ${userId}`)).rows as { id: string; name: string }[];
   if (!u) return null;
-  const [orders, deliveries, items, payments, contracts, documents, tasks, invoices, counts, writeoffs, transfers, returns, advances, edits] = await Promise.all([
+  const [orders, deliveries, items, payments, contracts, documents, tasks, invoices, counts, writeoffs, transfers, returns, advances, edits, fin] = await Promise.all([
     tx.execute(sql`SELECT o.id, o.number, s.name AS supplier FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id
       WHERE o.created_by_id = ${userId} AND o.deleted_at IS NULL AND ${DAY("o.created_at", day)} ORDER BY o.number`),
     tx.execute(sql`SELECT d.id, d.order_id, d.date, d.waybill_number, o.number FROM deliveries d JOIN purchase_orders o ON o.id = d.order_id
@@ -72,10 +72,13 @@ export async function undoPlan(userId: string, day: string, canPay: boolean, tx:
       WHERE a.created_by_id = ${userId} AND a.deleted_at IS NULL AND ${DAY("a.created_at", day)} ORDER BY a.created_at`),
     tx.execute(sql`SELECT l.entity_id, l.action, to_char(l.created_at AT TIME ZONE 'Europe/Moscow', 'HH24:MI') AS at, l.summary FROM activity_logs l
       WHERE l.user_id = ${userId} AND (l.action IN ('create', 'update') OR (l.action = 'import' AND l.entity_type = 'warehouse'))
-        AND ${canPay ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`}
+        AND ${canPay ? sql`TRUE` : sql`l.entity_type <> ${PAY_LOG}`} AND l.entity_type NOT LIKE ${FIN_LOG_LIKE}
         -- созданное и уже удалённое не показываем
         AND NOT (l.action = 'create' AND EXISTS (SELECT 1 FROM activity_logs x WHERE x.entity_id = l.entity_id AND x.action = 'delete' AND x.created_at > l.created_at)) AND ${DAY("l.created_at", day)} ORDER BY l.created_at`),
+    tx.execute(sql`SELECT (SELECT COUNT(*) FROM fin_requests f WHERE f.created_by_id = ${userId} AND f.status <> 'CANCELLED' AND ${DAY("f.created_at", day)})::int AS requests,
+      (SELECT COUNT(*) FROM fin_transfers f WHERE f.created_by_id = ${userId} AND f.status <> 'CANCELLED' AND ${DAY("f.created_at", day)})::int AS transfers`),
   ]);
+  const money = fin.rows[0] as { requests: number; transfers: number };
   type Num = { id: string; number: number; date: unknown; name: string };
   const cnt = counts.rows as (Num & { status: string })[];
   const cntLabel = (c: Num) => `№ ${c.number} на ${fmtDate(iso(c.date))} · ${c.name}`;
@@ -119,6 +122,8 @@ export async function undoPlan(userId: string, day: string, canPay: boolean, tx:
     blocked: [
       ...cnt.filter((c) => !free(c)).map((c) => `Инвентаризация ${cntLabel(c)}: уже начата`),
       ...(canPay ? adv.filter((a) => a.closed).map((a) => `${advLabel(a)}: месяц закрыт`) : adv.length ? [`Авансы склада: ${adv.length}. Нужно право на зарплату склада`] : []),
+      // деньги касс отменяются по одной записи: у каждой свой этап согласования
+      ...(money.requests + money.transfers ? [`«Фин СРМ»: заявок — ${money.requests}, переводов — ${money.transfers}. Отменяются в самом модуле`] : []),
     ],
     // создание того, что будет удалено (или показано выше), в «проверить вручную» не повторяем
     edits: (edits.rows as { entity_id: string; action: string; at: string; summary: string }[]).filter((e) => e.action !== "create" || !known.has(e.entity_id)).map((e) => ({ at: e.at, summary: e.summary })),

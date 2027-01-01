@@ -183,6 +183,13 @@
       "when": 1798543179971,
       "tag": "0025_wh_goods_line",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798808729558,
+      "tag": "0026_fin",
+      "breakpoints": true
     }
   ]
 }
